@@ -1,6 +1,6 @@
 'use strict';
 /* Corral - recolector de datos. Todo vive en el celular (IndexedDB). */
-const VERSION = '5.4.2';
+const VERSION = '6.0.0';
 const BACKUP_SHEET = '_respaldo';
 const CFG = {
   hlMin: 80, hlMax: 350, mlMin: 80, mlMax: 500, entoreMin: 295, destMin: 80, destMax: 190,
@@ -275,6 +275,189 @@ async function descargarFotos(){
   const url=URL.createObjectURL(blob), a=document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),60000); toast(`Fotos descargadas: ${files.length} (${pesoMB(blob.size)})`);
 }
+/* ======================= INFORMES ======================= */
+const INF_TXT = {palp:'Informe de palpación', peso:'Informe de pesaje', dest:'Informe de destete'};
+let INF = {lote:''}, V = {sexo:'', pH:'', pM:''}, infListas = {};
+const pct = (a,b) => b ? Math.round(a/b*1000)/10 : 0;
+/* lote donde estaba el animal cuando se registró (antes de moverlo en ese momento) */
+const loteReg = (a,r) => r.lote || (a.w.mov && a.w.mov.ts < r.ts ? a.w.mov.a : a.lote);
+/* barras horizontales simples: [{lab, val, txt, cls}] */
+function barras(rows,max){
+  max = max || Math.max(1,...rows.map(r=>Math.abs(r.val)));
+  return `<div class="bars">${rows.map(r=>{ const tag=r.list?'button':'div'; return `<${tag} class="bar ${r.cls||''} ${r.list?'tap':''}" ${r.list?`data-ilist="${esc(r.list)}"`:''}><span class="bl">${esc(r.lab)}</span><span class="bt"><i style="width:${Math.max(r.val?2:0,Math.abs(r.val)/max*100)}%"></i></span><b class="bv">${r.txt}</b></${tag}>`; }).join('')}</div>`;
+}
+function selLote(lotes){
+  return `<div class="chips">${['',...lotes].map(l=>`<button class="opt ${INF.lote===l?'on':''}" data-ilote="${esc(l)}">${l?esc(l):'Todos los lotes'}</button>`).join('')}</div>`;
+}
+function kpis(items){ return `<div class="kpis">${items.map(([v,t,c])=>`<div class="${c||''}"><b>${v}</b><small>${t}</small></div>`).join('')}</div>`; }
+function verListaInf(k){
+  const l=infListas[k]; if(!l) return;
+  modal(`<div class="chead"><div class="num" style="font-size:calc(22px*var(--k))">${esc(l.t)}</div><button class="close" data-a="closeM">Cerrar</button></div>
+  <button class="big sec" data-a="infVolver">‹ Volver al informe</button><p class="hint">${l.ids.length} animales</p>
+  <div class="plist">${l.ids.map(id=>{const a=animals.get(id);return `<button class="res" data-det="${esc(id)}" data-open="1"><b>${esc(id)}</b><span>${esc(l.f(a))}</span></button>`;}).join('')}</div>`);
+}
+function abrirInforme(){
+  const h = tab==='palp'?infPalp():tab==='peso'?infPeso():infDest();
+  modal(`<div class="chead"><div class="num" style="font-size:calc(24px*var(--k))">📊 ${INF_TXT[tab]}</div><button class="close" data-a="closeM">Cerrar</button></div><div class="inf">${h}</div>`);
+}
+
+/* ---------- Palpación ---------- */
+const GRUPOS_V = [['OE',['OE']],['PP',['PP']],['CL',['CLD','CLI']],['FO',['FOD','FOI']],['Quistes',['QUISTE','QUISTE OD','QUISTE OI']],['Endometritis',['ENDOMETRITIS']],['Piometra',['PIOMETRA']],['Celo',['CELO']],['RP',['RP']],['Descarte',['DESCARTE']]];
+function infPalp(){
+  const todas=order.map(i=>animals.get(i)).filter(a=>a.w.palp);
+  if(!todas.length) return '<p class="hint">Aún no hay palpaciones registradas.</p>';
+  const lotes=[...new Set(todas.map(a=>loteReg(a,a.w.palp)))].sort((x,y)=>x.localeCompare(y,'es'));
+  const sel=todas.filter(a=>!INF.lote||loteReg(a,a.w.palp)===INF.lote);
+  const pren=sel.filter(a=>a.w.palp.res!=='V'), vac=sel.filter(a=>a.w.palp.res==='V');
+  infListas={};
+  const lista=(k,t,ids,f)=>{ infListas[k]={t,ids,f}; return k; };
+  // por lote
+  const porLote=lotes.filter(l=>!INF.lote||l===INF.lote).map(l=>{ const x=todas.filter(a=>loteReg(a,a.w.palp)===l), p=x.filter(a=>a.w.palp.res!=='V').length; return {l,n:x.length,p,v:x.length-p}; });
+  // vacías por resultado
+  const gv=GRUPOS_V.map(([g,ks])=>({lab:g,ids:vac.filter(a=>ks.includes(a.w.palp.det)).map(a=>a.id)}));
+  const otros=vac.filter(a=>!GRUPOS_V.some(([,ks])=>ks.includes(a.w.palp.det))); if(otros.length) gv.push({lab:'Otros',ids:otros.map(a=>a.id)});
+  // tercios
+  const T=[['< 90 días',d=>d<90],['90-180 días',d=>d>=90&&d<=180],['> 180 días',d=>d>180]].map(([t,f])=>({lab:t,ids:pren.filter(a=>f(a.w.palp.dias)).map(a=>a.id)}));
+  // cambios frente a la palpación anterior (estado del Excel)
+  const C=[['Preñez confirmada',a=>a.w.palp.prev==='Preñada'&&a.w.palp.res!=='V','g'],['Preñadas nuevas',a=>a.w.palp.prev!=='Preñada'&&a.w.palp.res!=='V','g'],
+    ['Posibles abortos',a=>a.w.palp.prev==='Preñada'&&a.w.palp.res==='V','r'],['Siguen vacías',a=>a.w.palp.prev!=='Preñada'&&a.w.palp.res==='V','a']].map(([t,f,c])=>({lab:t,cls:c,ids:sel.filter(f).map(a=>a.id)}));
+  const fPal=a=>`${loteReg(a,a.w.palp)} · ${a.w.palp.res==='V'?'Vacía '+a.w.palp.det:'Preñada '+a.w.palp.dias+' d'} · antes: ${a.w.palp.prev||'sin dato'}`;
+  return `${selLote(lotes)}
+  ${kpis([[sel.length,'Palpadas'],[`${pct(pren.length,sel.length)}%`,`Preñez (${pren.length})`,'g'],[vac.length,'Vacías','a']])}
+  <h3>Preñez por lote</h3>
+  <table class="mtab rep"><thead><tr><th>Lote</th><th class="n">Palp.</th><th class="n">Preñ.</th><th class="n">Vacías</th><th>% preñez</th></tr></thead><tbody>
+  ${porLote.map(r=>`<tr><td><b>${esc(r.l)}</b></td><td class="n">${r.n}</td><td class="n">${r.p}</td><td class="n">${r.v}</td><td class="pc"><span class="mini"><i style="width:${pct(r.p,r.n)}%"></i></span><b>${num(pct(r.p,r.n))}%</b></td></tr>`).join('')}
+  </tbody></table>
+  <h3>Vacías por resultado${vac.length?` (${vac.length})`:''}</h3>
+  ${vac.length?barras(gv.filter(g=>g.ids.length).map(g=>({lab:g.lab,val:g.ids.length,txt:`${g.ids.length} · ${num(pct(g.ids.length,vac.length))}%`,list:lista('v'+g.lab,'Vacías: '+g.lab,g.ids,fPal)}))):'<p class="hint">No hay vacías.</p>'}
+  <p class="hint tlnote">CL = CLD + CLI · FO = FOD + FOI · Quistes = OD + OI. Toque una barra para ver los animales.</p>
+  <h3>Preñadas por tercio de gestación</h3>
+  ${pren.length?barras(T.map(t=>({lab:t.lab,val:t.ids.length,txt:`${t.ids.length} · ${num(pct(t.ids.length,pren.length))}%`,list:lista('t'+t.lab,t.lab,t.ids,fPal)}))):'<p class="hint">No hay preñadas.</p>'}
+  <h3>Cambios frente a la palpación anterior</h3>
+  ${barras(C.map(c=>({lab:c.lab,cls:c.cls,val:c.ids.length,txt:`${c.ids.length}`,list:lista('c'+c.lab,c.lab,c.ids,fPal)})))}
+  <p class="hint tlnote">"Antes" es el estado reproductivo que traía el Excel de SG.</p>`;
+}
+
+/* ---------- Pesaje ---------- */
+function infPeso(){
+  const todos=order.map(i=>animals.get(i)).filter(a=>a.w.peso);
+  if(!todos.length) return '<p class="hint">Aún no hay pesajes registrados.</p>';
+  const lotes=[...new Set(todos.map(a=>loteReg(a,a.w.peso)))].sort((x,y)=>x.localeCompare(y,'es'));
+  const sel=todos.filter(a=>!INF.lote||loteReg(a,a.w.peso)===INF.lote);
+  infListas={};
+  const prom=(l,f)=>{ const v=l.map(f).filter(x=>Number.isFinite(x)); return v.length?v.reduce((s,x)=>s+x,0)/v.length:null; };
+  const resumen=l=>{ const conAnt=l.filter(a=>a.w.peso.pesoAnt>0); return {n:l.length, pAct:prom(l,a=>a.w.peso.peso), pAntC:prom(conAnt,a=>a.w.peso.pesoAnt), pActC:prom(conAnt,a=>a.w.peso.peso), gmd:prom(l,a=>a.w.peso.gmd??NaN), kgm:prom(l,a=>a.w.peso.kgmes??NaN), nAnt:conAnt.length}; };
+  const r=resumen(sel), gan=r.pAntC!=null?r.pActC-r.pAntC:null;
+  const porLote=lotes.filter(l=>!INF.lote||l===INF.lote).map(l=>({l,...resumen(todos.filter(a=>loteReg(a,a.w.peso)===l))}));
+  const gm=sel.filter(a=>a.w.peso.gmd!=null).sort((x,y)=>y.w.peso.gmd-x.w.peso.gmd);
+  const flecha=g=>g==null?'—':g>0?`<span class="up">▲ ${num(g)} kg</span>`:g<0?`<span class="dn">▼ ${num(-g)} kg</span>`:'= 0 kg';
+  const MAXB=40, mxG=Math.max(1,...gm.map(a=>Math.abs(a.w.peso.gmd)));
+  const filaG=a=>({lab:a.id,val:a.w.peso.gmd,cls:a.w.peso.gmd<0?'r':a.w.peso.gmd<(r.gmd||0)?'a':'',txt:`${num(a.w.peso.gmd,0)}`});
+  return `${selLote(lotes)}
+  ${kpis([[r.n,'Pesados'],[r.pAct!=null?num(r.pAct,0)+' kg':'—','Peso promedio'],[r.gmd!=null?num(r.gmd,0):'—','GMD prom. g/día',r.gmd!=null&&r.gmd<0?'r':'g'],[gan!=null?(gan>=0?'+':'−')+num(Math.abs(gan),1)+' kg':'—','vs pesaje anterior',gan!=null&&gan<0?'r':'g']])}
+  <div class="alert ${gan==null?'b':gan>0?'g':'r'}">${gan==null?'No hay peso anterior para comparar.':gan>0?`El ${INF.lote?'lote':'grupo'} <b>ganó peso</b>: de ${num(r.pAntC,0)} a ${num(r.pActC,0)} kg en promedio (${r.nAnt} animales con peso anterior).`:`El ${INF.lote?'lote':'grupo'} <b>perdió peso</b>: de ${num(r.pAntC,0)} a ${num(r.pActC,0)} kg en promedio (${r.nAnt} animales con peso anterior).`}</div>
+  <h3>Por lote</h3>
+  <table class="mtab rep"><thead><tr><th>Lote</th><th class="n">N</th><th class="n">Anterior</th><th class="n">Actual</th><th class="n">Ganancia</th><th class="n">GMD</th></tr></thead><tbody>
+  ${porLote.map(x=>`<tr><td><b>${esc(x.l)}</b></td><td class="n">${x.n}</td><td class="n">${x.pAntC!=null?num(x.pAntC,0):'—'}</td><td class="n">${x.pAct!=null?num(x.pAct,0):'—'}</td><td class="n">${flecha(x.pAntC!=null?x.pActC-x.pAntC:null)}</td><td class="n">${x.gmd!=null?num(x.gmd,0):'—'}<small>${x.kgm!=null?num(x.kgm)+' kg/mes':''}</small></td></tr>`).join('')}
+  </tbody></table>
+  <p class="hint tlnote">Pesos en kg. Anterior y Actual se comparan solo con los animales que tenían peso anterior. GMD en g/día.</p>
+  <h3>GMD por animal (g/día)${gm.length>MAXB?` · los ${MAXB/2} mejores y los ${MAXB/2} más bajos`:''}</h3>
+  ${gm.length?`<div class="compact">${gm.length>MAXB?barras(gm.slice(0,MAXB/2).map(filaG),mxG)+`<p class="sep">· · · ${gm.length-MAXB} animales más · · ·</p>`+barras(gm.slice(-MAXB/2).map(filaG),mxG):barras(gm.map(filaG),mxG)}</div>`:'<p class="hint">Sin peso anterior para calcular GMD.</p>'}
+  ${gm.length?`<p class="hint tlnote">Verde: sobre el promedio (${num(r.gmd,0)} g/día) · Naranja: bajo el promedio · Rojo: perdió peso.</p>`:''}`;
+}
+
+/* ---------- Destete ---------- */
+const edadDest = c => c.emes + Math.max(0,daysBetween(meta.baseDate,c.w.dest.ts.slice(0,10)))/30.4375;
+function histo(vals,bins){ return bins.map(([t,f])=>({lab:t,val:vals.filter(f).length})); }
+function infDest(){
+  const dec=order.map(i=>animals.get(i)).filter(c=>c.w.dest);
+  if(!dec.length) return '<p class="hint">Aún no hay destetes registrados.</p>';
+  const des=dec.filter(c=>c.w.dest.dec==='si'), no=dec.length-des.length;
+  const lotes=[...new Set(des.map(c=>c.lote))].sort((x,y)=>x.localeCompare(y,'es'));
+  const sel=des.filter(c=>!INF.lote||c.lote===INF.lote);
+  const venta=sel.filter(c=>c.w.dest.dst==='venta'), finca=sel.filter(c=>c.w.dest.dst==='finca');
+  const conP=sel.filter(c=>c.w.dest.peso>0), pesos=conP.map(c=>c.w.dest.peso), edades=sel.map(edadDest);
+  const avg=v=>v.length?v.reduce((s,x)=>s+x,0)/v.length:null;
+  const pS=sx=>avg(conP.filter(c=>c.sexo===sx).map(c=>c.w.dest.peso));
+  const hp=histo(pesos,[['Menos de 120',p=>p<120],['120 a 139',p=>p>=120&&p<140],['140 a 159',p=>p>=140&&p<160],['160 a 179',p=>p>=160&&p<180],['180 o más',p=>p>=180]]);
+  const he=histo(edades,[['Menos de 6 m',e=>e<6],['6 a 7 m',e=>e>=6&&e<7],['7 a 8 m',e=>e>=7&&e<8],['8 a 9 m',e=>e>=8&&e<9],['9 a 10 m',e=>e>=9&&e<10],['10 m o más',e=>e>=10]]);
+  infListas={};
+  return `${selLote(lotes)}<p class="hint tlnote" style="text-align:left;margin:0">Lote de la madre al cargar el Excel.${no?` ${no} crías quedaron como "no destetar".`:''}</p>
+  ${kpis([[sel.length,'Destetados'],[venta.length,'Para venta','a'],[finca.length,'Quedan en finca','g'],[avg(pesos)!=null?num(avg(pesos),0)+' kg':'—','Peso promedio']])}
+  <h3>Destino</h3>
+  ${barras([{lab:'Venta',val:venta.length,cls:'a',txt:`${venta.length} · ${num(pct(venta.length,sel.length))}%`},{lab:'Finca',val:finca.length,txt:`${finca.length} · ${num(pct(finca.length,sel.length))}%`},
+    {lab:'Venta hembras',val:venta.filter(c=>c.sexo==='H').length,cls:'a',txt:`${venta.filter(c=>c.sexo==='H').length}`},{lab:'Venta machos',val:venta.filter(c=>c.sexo!=='H').length,cls:'a',txt:`${venta.filter(c=>c.sexo!=='H').length}`},
+    {lab:'Finca hembras',val:finca.filter(c=>c.sexo==='H').length,txt:`${finca.filter(c=>c.sexo==='H').length}`},{lab:'Finca machos',val:finca.filter(c=>c.sexo!=='H').length,txt:`${finca.filter(c=>c.sexo!=='H').length}`}])}
+  <h3>Peso al destete (kg)</h3>
+  ${kpis([[pS('H')!=null?num(pS('H'),0)+' kg':'—','Prom. hembras'],[pS('M')!=null?num(pS('M'),0)+' kg':'—','Prom. machos'],[sel.length-conP.length,'Sin peso aún','a']])}
+  ${conP.length?barras(hp.map(b=>({lab:b.lab,val:b.val,txt:`${b.val}`}))):'<p class="hint">Aún no se ha registrado ningún peso al destete.</p>'}
+  <h3>Edad al destete</h3>
+  ${kpis([[avg(edades)!=null?num(avg(edades),1)+' m':'—','Edad promedio'],[edades.length?num(Math.min(...edades),1)+' m':'—','Menor'],[edades.length?num(Math.max(...edades),1)+' m':'—','Mayor']])}
+  ${barras(he.map(b=>({lab:b.lab,val:b.val,txt:`${b.val}`})))}
+  <h3>Animales para venta</h3>
+  <div class="chips">${[['','Todos'],['H','Hembras'],['M','Machos']].map(([v,t])=>`<button class="opt ${V.sexo===v?'on':''}" data-vsx="${v}">${t}</button>`).join('')}</div>
+  <div class="gr2">${V.sexo!=='M'?`<div class="field"><label>Precio por hembra ($)</label><input data-v="pH" inputmode="numeric" placeholder="Ej. 1.800.000" value="${V.pH?Number(V.pH).toLocaleString('es-CO'):''}"></div>`:''}
+  ${V.sexo!=='H'?`<div class="field"><label>Precio por macho ($)</label><input data-v="pM" inputmode="numeric" placeholder="Ej. 2.000.000" value="${V.pM?Number(V.pM).toLocaleString('es-CO'):''}"></div>`:''}</div>
+  <div id="ventaRes">${ventaResumenHTML()}</div>
+  <button class="big" data-a="pdfVenta">📄 Generar PDF de venta</button>`;
+}
+function ventaLista(){ return order.map(i=>animals.get(i)).filter(c=>c.w.dest&&c.w.dest.dec==='si'&&c.w.dest.dst==='venta'&&(!INF.lote||c.lote===INF.lote)&&(!V.sexo||(V.sexo==='H'?c.sexo==='H':c.sexo!=='H'))); }
+const precioDe = c => Number(c.sexo==='H'?V.pH:V.pM)||0;
+function ventaCalc(l){
+  const cp=l.filter(c=>c.w.dest.peso>0), kg=cp.reduce((s,c)=>s+c.w.dest.peso,0), pr=l.reduce((s,c)=>s+precioDe(c),0), prP=cp.reduce((s,c)=>s+precioDe(c),0);
+  return {n:l.length, nP:cp.length, kg, prom:cp.length?kg/cp.length:null, edad:l.length?l.reduce((s,c)=>s+edadDest(c),0)/l.length:null, precio:pr, pkg:kg&&prP?prP/kg:null};
+}
+const pesos$ = v => '$' + Math.round(v).toLocaleString('es-CO');
+function ventaResumenHTML(){
+  const l=ventaLista(); if(!l.length) return '<p class="hint">No hay animales para venta con este filtro.</p>';
+  const g=[['Hembras',l.filter(c=>c.sexo==='H')],['Machos',l.filter(c=>c.sexo!=='H')]].filter(([,x])=>x.length); if(g.length>1) g.push(['Total',l]);
+  return `<table class="mtab rep"><thead><tr><th></th><th class="n">N</th><th class="n">Peso prom.</th><th class="n">Kg total</th><th class="n">Precio total</th><th class="n">$/kg</th></tr></thead><tbody>
+  ${g.map(([t,x])=>{const c=ventaCalc(x);return `<tr class="${t==='Total'?'tot':''}"><td><b>${t}</b></td><td class="n">${c.n}${c.nP<c.n?`<small>${c.n-c.nP} sin peso</small>`:''}</td><td class="n">${c.prom!=null?num(c.prom,1):'—'}</td><td class="n">${num(c.kg,0)}</td><td class="n">${c.precio?pesos$(c.precio):'—'}</td><td class="n">${c.pkg?pesos$(c.pkg):'—'}</td></tr>`;}).join('')}
+  </tbody></table><p class="hint tlnote">$/kg = precio de los animales con peso ÷ sus kilos. Los animales sin peso no entran en promedios ni en $/kg.</p>`;
+}
+async function cargarJsPDF(){
+  if(window.jspdf&&window.jspdf.jsPDF.API.autoTable) return;
+  for(const src of ['vendor/jspdf.umd.min.js','vendor/jspdf.plugin.autotable.min.js'])
+    await new Promise((ok,no)=>{ const s=document.createElement('script'); s.src=src; s.onload=ok; s.onerror=()=>no(new Error(src)); document.head.appendChild(s); });
+}
+async function pdfVenta(){
+  const l=ventaLista(); if(!l.length) return alertBox('Sin animales','No hay animales para venta con este filtro.');
+  try{ await cargarJsPDF(); }catch(e){ return alertBox('No se pudo crear el PDF','Abra la app una vez con internet para que descargue el generador de PDF.'); }
+  const {jsPDF}=window.jspdf, doc=new jsPDF({unit:'mm',format:'letter'}), W=doc.internal.pageSize.getWidth();
+  const filtro=[V.sexo==='H'?'Hembras':V.sexo==='M'?'Machos':'Hembras y machos', INF.lote?'Lote '+INF.lote:'Todos los lotes'].join(' · ');
+  doc.setFont('helvetica','bold'); doc.setFontSize(16); doc.text('Animales para venta',14,18);
+  doc.setFont('helvetica','normal'); doc.setFontSize(10.5); doc.text(`${meta.finca} · ${fmtD(today())} · ${filtro}`,14,25);
+  let y=31;
+  const grupos=[['Hembras',l.filter(c=>c.sexo==='H')],['Machos',l.filter(c=>c.sexo!=='H')]].filter(([,x])=>x.length);
+  const fila=(c,i)=>[i+1,c.id,c.sexo==='H'?'Hembra':'Macho',num(edadDest(c),1),c.w.dest.madre||'—',c.w.dest.peso?num(c.w.dest.peso,1):'—',precioDe(c)?pesos$(precioDe(c)):'—',precioDe(c)&&c.w.dest.peso?pesos$(precioDe(c)/c.w.dest.peso):'—'];
+  for(const [t,x] of grupos){
+    const c=ventaCalc(x.sort((a,b)=>a.id.localeCompare(b.id,'es',{numeric:true})));
+    doc.setFont('helvetica','bold'); doc.setFontSize(12.5); doc.text(`${t} (${c.n})`,14,y); y+=2;
+    doc.autoTable({startY:y,head:[['#','Número','Sexo','Edad (m)','Madre','Peso (kg)','Precio','$/kg']],body:x.map(fila),
+      foot:[['','Promedio / total','',c.edad!=null?num(c.edad,1):'','',`${c.prom!=null?num(c.prom,1):'—'} prom. · ${num(c.kg,0)} total`,c.precio?pesos$(c.precio):'—',c.pkg?pesos$(c.pkg):'—']],
+      theme:'grid',styles:{fontSize:9,cellPadding:1.6},headStyles:{fillColor:[23,71,45]},footStyles:{fillColor:[221,239,224],textColor:[23,35,27],fontStyle:'bold'},
+      columnStyles:{0:{halign:'right',cellWidth:9},3:{halign:'right'},5:{halign:'right'},6:{halign:'right'},7:{halign:'right'}},margin:{left:14,right:14},showFoot:'lastPage',
+      didParseCell:d=>{ if(d.section!=='body'&&[0,3,5,6,7].includes(d.column.index)) d.cell.styles.halign='right'; }});
+    y=doc.lastAutoTable.finalY+9;
+  }
+  if(grupos.length>1){
+    const c=ventaCalc(l); if(y>240){ doc.addPage(); y=20; }
+    doc.setFont('helvetica','bold'); doc.setFontSize(12.5); doc.text('Resumen',14,y); y+=2;
+    doc.autoTable({startY:y,head:[['','Animales','Peso prom. (kg)','Kg total','Precio total','$/kg']],
+      body:[...grupos.map(([t,x])=>{const k=ventaCalc(x);return [t,k.n,k.prom!=null?num(k.prom,1):'—',num(k.kg,0),k.precio?pesos$(k.precio):'—',k.pkg?pesos$(k.pkg):'—'];}),['Total',c.n,c.prom!=null?num(c.prom,1):'—',num(c.kg,0),c.precio?pesos$(c.precio):'—',c.pkg?pesos$(c.pkg):'—']],
+      theme:'grid',styles:{fontSize:10,cellPadding:2},headStyles:{fillColor:[23,71,45]},columnStyles:{1:{halign:'right'},2:{halign:'right'},3:{halign:'right'},4:{halign:'right'},5:{halign:'right'}},margin:{left:14,right:14},
+      didParseCell:d=>{ if(d.section==='body'&&d.row.index===grupos.length){ d.cell.styles.fontStyle='bold'; d.cell.styles.fillColor=[221,239,224]; } }});
+    y=doc.lastAutoTable.finalY+8;
+  }
+  doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(90);
+  const sinP=l.filter(c=>!(c.w.dest.peso>0)).length;
+  doc.text(doc.splitTextToSize(`Precio por animal: ${V.pH?'hembra '+pesos$(V.pH):''}${V.pH&&V.pM?' · ':''}${V.pM?'macho '+pesos$(V.pM):''}${!V.pH&&!V.pM?'no ingresado':''}. $/kg = precio de los animales con peso ÷ sus kilos.${sinP?` ${sinP} animales sin peso al destete no entran en promedios ni en $/kg.`:''} Edad en meses al momento del destete. Generado con Corral ${VERSION}.`,W-28),14,Math.min(y,270));
+  const name=`Venta_${(meta.finca||'finca').replace(/[^\w-]+/g,'_')}_${V.sexo==='H'?'hembras_':V.sexo==='M'?'machos_':''}${today()}.pdf`;
+  const blob=doc.output('blob'), file=new File([blob],name,{type:'application/pdf'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){ try{ await navigator.share({files:[file],title:name}); return; }catch(e){ if(e.name==='AbortError') return; } }
+  const url=URL.createObjectURL(blob), a=document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),60000); toast('PDF guardado en Descargas: '+name);
+}
 function renderNavLock(){ document.querySelectorAll('#nav button').forEach(b=>{ if(b.dataset.tab!=='file') b.style.opacity=.35; }); }
 
 const AYUDA={inv:'Número o chapeta del animal',palp:'Número o chapeta de la vaca',peso:'Número o chapeta del animal',dest:'Número de la vaca o de la cría'};
@@ -284,7 +467,7 @@ function viewSearch(){
   <div class="keys">${[1,2,3,4,5,6,7,8,9].map(n=>`<button data-k="${n}">${n}</button>`).join('')}
     <button data-k="-">-</button><button data-k="0">0</button><button class="k2" data-k="del" aria-label="Borrar">⌫</button>
     <button class="k2" data-k="abc">${f.abc?'123':'ABC'}</button><button class="go" data-k="ok">Buscar</button></div></div>
-  <div class="pane pr"><div class="results" id="res"></div>${tab==='dest'?pendDestHTML():''}${tab==='inv'?progHTML()+`<button class="tlbtn" data-a="tlotes">Inventario por lote y estado</button><div class="tlwrap">${tablaLotesHTML()}</div>`:''}</div>`;
+  <div class="pane pr"><div class="results" id="res"></div>${INF_TXT[tab]?`<button class="infbtn" data-a="informe">📊 ${INF_TXT[tab]}</button>`:''}${tab==='dest'?pendDestHTML():''}${tab==='inv'?progHTML()+`<button class="tlbtn" data-a="tlotes">Inventario por lote y estado</button><div class="tlwrap">${tablaLotesHTML()}</div>`:''}</div>`;
 }
 
 /* ---------- reloj de progreso del inventario ---------- */
@@ -595,7 +778,7 @@ async function savePalp(){
     if(pren){ if(!await confirmBox('Posible aborto',`${a.id} estaba preñada con ${gestBaseNow(a)} días y ahora sale vacía.`,'Sí, quedó vacía',true)) return; alertas.push('Posible aborto'); }
     p={res:'V',dias:0,det:f.det};
   }
-  w.palp={...p,prev:a.estado,prevGest:gestBaseNow(a),alerta:alertas.join('; '),ts};
+  w.palp={...p,prev:a.estado,prevGest:gestBaseNow(a),alerta:alertas.join('; '),lote:loteNow(a),ts};
   const pg=progPend(a);
   aplicarComunes(a,w,f,ts);
   if(pg&&w.mov&&w.mov.ts===ts&&w.mov.a===pg.a) w.mov.motivo='Programado';
@@ -648,7 +831,7 @@ async function savePeso(){
   if(!c.peso) return alertBox('Falta el peso','Digite el peso del animal.');
   if(c.alertas.some(x=>x.n==='r')&&!await confirmBox('Posible error de digitación',`${f.valor} kg. ${c.alertas.map(x=>x.t).join(' ')}`,'Guardar igual',false,'Corregir')) return;
   const w=clone(a.w), ts=stamp(), ent=a.ea==='HL'&&f.entore&&c.peso>CFG.entoreMin;
-  w.peso={peso:c.peso,pesoAnt:a.upeso,fechaAnt:a.fupeso,dias:c.dias??null,gmd:c.gmd??null,kgmes:c.kgmes??null,alerta:c.alertas.map(x=>x.t).join(' '),ts};
+  w.peso={peso:c.peso,pesoAnt:a.upeso,fechaAnt:a.fupeso,dias:c.dias??null,gmd:c.gmd??null,kgmes:c.kgmes??null,alerta:c.alertas.map(x=>x.t).join(' '),lote:loteNow(a),ts};
   if(ent){ w.entore={lote:f.loteEnt,peso:c.peso,ts}; w.mov={de:a.lote,a:f.loteEnt,motivo:'Entore',ts}; }
   else if(w.entore){ delete w.entore; if(w.mov&&w.mov.motivo==='Entore') delete w.mov; }
   aplicarComunes(a,w,f,ts,ent);
@@ -1159,6 +1342,9 @@ document.addEventListener('click',async e=>{
   if(d.fver) return verFoto(d.fver);
   if(d.fdel) return borrarFoto(d.fdel);
   if(d.tlf!==undefined){ LT.ea=d.tlf; return abrirLote(); }
+  if(d.ilote!==undefined){ INF.lote=d.ilote; return abrirInforme(); }
+  if(d.vsx!==undefined){ V.sexo=d.vsx; return abrirInforme(); }
+  if(d.ilist) return verListaInf(d.ilist);
   if(d.pd) return verPendDest(d.pd);
   if(d.gx){ G.excl[d.gx]=!G.excl[d.gx]; $('#progList').innerHTML=progListHTML(); return; }
   if(d.pcan){ if(await confirmBox('Quitar programación',`La vaca ${d.pcan} ya no tendrá movimiento programado.`,'Quitar',true)) await quitarProg([d.pcan]); return; }
@@ -1183,6 +1369,9 @@ document.addEventListener('click',async e=>{
     case 'closeM': return closeModal();
     case 'prog': return abrirProg();
     case 'tlotes': return abrirTabla();
+    case 'informe': INF.lote=''; return abrirInforme();
+    case 'infVolver': return abrirInforme();
+    case 'pdfVenta': return pdfVenta();
     case 'upload': return $('#file').click();
     case 'download': return descargar();
     case 'share': return enviar();
@@ -1198,6 +1387,7 @@ document.addEventListener('input',e=>{
   const el=e.target, k=el.dataset.f;
   if(el.id==='q'){ F[tab].q=el.value.toUpperCase(); return pintarResultados(); }
   if(el.dataset.l==='q'){ L.q=el.value; $('#listBody').innerHTML=listBody(); return; }
+  if(el.dataset.v){ const n=el.value.replace(/\D/g,''); V[el.dataset.v]=n; el.value=n?Number(n).toLocaleString('es-CO'):''; meta.venta={pH:V.pH,pM:V.pM}; saveMeta(); const r=$('#ventaRes'); if(r) r.innerHTML=ventaResumenHTML(); return; }
   if(el.classList.contains('fecha')){ const n=el.value.replace(/\D/g,'').slice(0,8); el.value=n.length>4?`${n.slice(0,2)}/${n.slice(2,4)}/${n.slice(4)}`:n.length>2?`${n.slice(0,2)}/${n.slice(2)}`:n; const er=document.getElementById(el.id+'E'); if(er) er.textContent=''; return; }
   if(el.dataset.g&&el.tagName==='INPUT'){ G[el.dataset.g]=el.value.replace(/\D/g,''); G.excl={}; $('#progList').innerHTML=progListHTML(); return; }
   if(!k||!F[tab]) return;
@@ -1240,7 +1430,7 @@ window.addEventListener('beforeunload',e=>{ if(meta&&((meta.cambios||0)>0||sinGu
       buscar(); document.addEventListener('visibilitychange',()=>{ if(!document.hidden) buscar(); });
     }).catch(()=>{});
   }
-  try{ db=await openDB(); await loadDB(); await cargarFotos(); }
+  try{ db=await openDB(); await loadDB(); await cargarFotos(); if(meta&&meta.venta) Object.assign(V,meta.venta); }
   catch(e){ await alertBox('Error de almacenamiento','Este navegador no permite guardar datos. Salga del modo privado o use otro navegador.'); }
   if(meta&&!meta.lotes.includes(CFG.loteSecado)){ meta.lotes.push(CFG.loteSecado); meta.lotes.sort((a,b)=>a.localeCompare(b,'es')); await saveMeta(); }
   if(meta) await pedirPersistencia();

@@ -57,3 +57,9 @@ App instalable (PWA) para registrar datos en corral sin internet. Los datos vive
 
 ## Versión 5.4.2
 - Inventario por lote: tocar un lote abre la lista de sus animales (según Inicial o Actual), con filtro por categoría, inventariados/faltan y acceso directo a Inventario. Tocar un número abre solo esa categoría. La tabla cabe completa en el celular.
+
+## Versión 6.0.0 — Informes
+- Palpar → "Informe de palpación": % de preñez por lote (lote donde estaba al palparla), vacías por resultado (OE, PP, CL=CLD+CLI, FO=FOD+FOI, quistes, etc.), preñadas por tercio (<90, 90-180, >180 días) y cambios frente a la palpación anterior (confirmadas, nuevas, posibles abortos, siguen vacías). Tocar una barra muestra los animales.
+- Pesar → "Informe de pesaje": peso promedio anterior vs actual por lote (si ganó o perdió), GMD y kg/mes, gráfica de GMD por animal.
+- Destete → "Informe de destete": venta vs finca por sexo, peso y edad al destete, y animales para venta con precio por animal (hembra/macho) convertido a $/kg. PDF de venta filtrable por sexo (vendor/jspdf).
+- Desde ahora se guarda el lote donde estaba el animal al palparlo o pesarlo.
