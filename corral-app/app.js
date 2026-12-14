@@ -1,6 +1,6 @@
 'use strict';
 /* Corral - recolector de datos. Todo vive en el celular (IndexedDB). */
-const VERSION = '5.4.0';
+const VERSION = '5.4.2';
 const BACKUP_SHEET = '_respaldo';
 const CFG = {
   hlMin: 80, hlMax: 350, mlMin: 80, mlMax: 500, entoreMin: 295, destMin: 80, destMax: 190,
@@ -336,15 +336,34 @@ function tablaLotesHTML(){
   const tot=l=>cols.reduce((s,c)=>s+(t[l][c]||0),0);
   const colTot=c=>lotes.reduce((s,l)=>s+(t[l][c]||0),0);
   const celda=(l,c)=>{ const v=t[l][c]||0, b=base?((base[l]||{})[c]||0):v;
-    return `<td class="${v!==b?'chg':''} ${v?'':'z'}">${v||'·'}</td>`; };
+    return `<td class="${v!==b?'chg':''} ${v?'':'z'}" ${v?`data-tlea="${esc(c)}"`:''}>${v||'·'}</td>`; };
   const dif=l=>{ if(!base) return ''; const d=tot(l)-(ini[l]||0); return d?`<small class="${d>0?'up':'dn'}">${d>0?'+':'−'}${Math.abs(d)}</small>`:''; };
   const N=order.length;
   return `<div class="tlhead"><b>Inventario por lote</b><div class="seg sm"><button data-tl="inicial" class="${TL==='inicial'?'on':''}">Inicial</button><button data-tl="actual" class="${TL==='actual'?'on':''}">Actual</button></div></div>
   <p class="hint tlnote">${TL==='inicial'?'Como se cargó el Excel, antes de cualquier cambio.':'Con los movimientos, entores y destetes registrados. En azul lo que cambió; ± frente al inicial.'}</p>
   <div class="tlscroll"><table class="tlot"><thead><tr><th class="lt">Lote</th>${cols.map(c=>`<th title="${esc(EA_TXT[c]||c)}">${esc(c)}</th>`).join('')}<th class="tt">Total</th></tr></thead>
-  <tbody>${lotes.map(l=>`<tr><td class="lt">${esc(l)}</td>${cols.map(c=>celda(l,c)).join('')}<td class="tt">${tot(l)}${dif(l)}</td></tr>`).join('')}</tbody>
+  <tbody>${lotes.map(l=>`<tr data-tlot="${esc(l)}"><td class="lt">${esc(l)} <i class="go">›</i></td>${cols.map(c=>celda(l,c)).join('')}<td class="tt">${tot(l)}${dif(l)}</td></tr>`).join('')}</tbody>
   <tfoot><tr><td class="lt">Total</td>${cols.map(c=>`<td>${colTot(c)}</td>`).join('')}<td class="tt">${N}</td></tr></tfoot></table></div>
-  <p class="hint tlnote">${cols.map(c=>`${c}: ${EA_TXT[c]||c}`).join(' · ')}</p>`;
+  <p class="hint tlnote"><b>Toque un lote para ver la lista de sus animales</b> (o un número para ver solo esa categoría). ${cols.map(c=>`${c}: ${EA_TXT[c]||c}`).join(' · ')}</p>`;
+}
+/* ---- lista de animales de un lote (según la tabla Inicial o Actual) ---- */
+let LT = {lote:'', ea:'', back:false};
+function abrirLote(){
+  const ini=TL==='inicial', todos=order.map(i=>animals.get(i)).filter(a=>(ini?a.lote:loteNow(a))===LT.lote);
+  const eaDe=a=>ini?a.ea:eaNow(a);
+  const cnt={}; for(const a of todos) cnt[eaDe(a)]=(cnt[eaDe(a)]||0)+1;
+  const eas=Object.keys(cnt).sort((x,y)=>(EA_ORD.indexOf(x)+1||99)-(EA_ORD.indexOf(y)+1||99));
+  const list=todos.filter(a=>!LT.ea||eaDe(a)===LT.ea).sort((x,y)=>(EA_ORD.indexOf(eaDe(x))+1||99)-(EA_ORD.indexOf(eaDe(y))+1||99)||x.id.localeCompare(y.id,'es',{numeric:true}));
+  const hechos=list.filter(a=>a.w.inv).length;
+  const extra=a=>{ const t=[]; const e=estadoNow(a); if(e==='Preñada') t.push(`Preñada ${gestNow(a)} d`); else if(e) t.push(e);
+    if(!ini&&loteNow(a)!==a.lote) t.push(`venía de ${a.lote}`); if(ini&&loteNow(a)!==a.lote) t.push(`ahora en ${loteNow(a)}`); return t; };
+  const fila=a=>`<button class="res ${a.w.inv?'done':''}" data-pinv="${esc(a.id)}"><b>${esc(a.id)}</b><span>${esc(eaDe(a))} · ${esc(colorTxt(a))} · ${esc(ieTxt(a))}${extra(a).map(x=>' · '+esc(x)).join('')}${a.w.inv?' · <em class="ok">inventariado</em>':''}</span></button>`;
+  modal(`<div class="chead"><div class="num" style="font-size:calc(22px*var(--k))">${esc(LT.lote)}</div><button class="close" data-a="closeM">Cerrar</button></div>
+  ${LT.back?'<button class="big sec" data-a="tlotes">‹ Volver a la tabla</button>':''}
+  <p class="hint" style="text-align:left;margin:0">Inventario ${ini?'inicial':'actual'} · ${list.length} animales · <span class="okt">${hechos} inventariados</span> · <span class="not">${list.length-hechos} faltan</span></p>
+  <div class="chips"><button class="opt ${LT.ea?'':'on'}" data-tlf="">Todos (${todos.length})</button>${eas.map(e=>`<button class="opt ${LT.ea===e?'on':''}" data-tlf="${esc(e)}">${esc(e)} (${cnt[e]})</button>`).join('')}</div>
+  <p class="hint" style="margin:0">Toque un animal para abrirlo en Inventario.</p>
+  <div class="plist">${list.map(fila).join('')}</div>`);
 }
 function abrirTabla(){
   modal(`<div class="chead"><div class="num" style="font-size:calc(24px*var(--k))">Inventario por lote</div><button class="close" data-a="closeM">Cerrar</button></div>
@@ -366,6 +385,7 @@ function abrirProg(){
 function pintarResultados(){
   const f=F[tab], el=$('#res'); if(!el) return;
   const q=(f.q||'').trim();
+  $('#main').classList.toggle('buscando',!!q);   // al buscar, el reloj se oculta para dar espacio a la lista (celular y tablet vertical)
   if(!q){ el.innerHTML=''; return; }
   const {items,exact}=buscar(q);
   if(!items.length){ el.innerHTML=`<div class="alert a">El ${esc(q)} no está en el inventario. Anótelo en papel para verificarlo después.</div>`; return; }
@@ -1108,6 +1128,8 @@ function pasoReemplazo(desc,finca,run){
 /* ---------- eventos ---------- */
 document.addEventListener('click',async e=>{
   if(!e.target.closest('#toast')) $('#toast').classList.remove('show');
+  const tl=e.target.closest('[data-tlot]');
+  if(tl){ const c=e.target.closest('[data-tlea]'); LT={lote:tl.dataset.tlot, ea:c?c.dataset.tlea:'', back:!!e.target.closest('#modal')}; return abrirLote(); }
   const t=e.target.closest('button,[data-a],[data-mv]'); if(!t) return;
   const d=t.dataset;
   if(d.tab){ if(!meta&&d.tab!=='file') return; if(d.tab!==tab&&!await salir()) return; tab=d.tab; $('#main').scrollTop=0; return render(); }
@@ -1136,6 +1158,7 @@ document.addEventListener('click',async e=>{
   if(d.tl){ TL=d.tl; if($('#modal .tlwrap.open')) abrirTabla(); return renderMain(); }
   if(d.fver) return verFoto(d.fver);
   if(d.fdel) return borrarFoto(d.fdel);
+  if(d.tlf!==undefined){ LT.ea=d.tlf; return abrirLote(); }
   if(d.pd) return verPendDest(d.pd);
   if(d.gx){ G.excl[d.gx]=!G.excl[d.gx]; $('#progList').innerHTML=progListHTML(); return; }
   if(d.pcan){ if(await confirmBox('Quitar programación',`La vaca ${d.pcan} ya no tendrá movimiento programado.`,'Quitar',true)) await quitarProg([d.pcan]); return; }

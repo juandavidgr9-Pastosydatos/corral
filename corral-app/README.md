@@ -51,3 +51,9 @@ App instalable (PWA) para registrar datos en corral sin internet. Los datos vive
 ## Versión 5.4.0
 - Movimiento en los dos sentidos: si se mueve una cría sin destetar, también se mueven su madre y sus hermanos sin destetar. Destete no cambia: tiene su propio movimiento.
 - Enviar por WhatsApp en Android y tablet: guarda el Excel en Descargas y abre WhatsApp con los pasos para adjuntarlo como Documento (Android no permite compartir .xlsx desde una app web). En iPhone sigue el menú de compartir.
+
+## Versión 5.4.1
+- Inventario: mientras se digita un número, se ocultan el reloj de progreso y el botón de la tabla para que la lista de animales se vea completa en el celular y la tablet vertical. En la tablet horizontal la lista sale arriba del reloj. Al borrar el número, el reloj vuelve a aparecer.
+
+## Versión 5.4.2
+- Inventario por lote: tocar un lote abre la lista de sus animales (según Inicial o Actual), con filtro por categoría, inventariados/faltan y acceso directo a Inventario. Tocar un número abre solo esa categoría. La tabla cabe completa en el celular.
