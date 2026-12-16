@@ -63,3 +63,10 @@ App instalable (PWA) para registrar datos en corral sin internet. Los datos vive
 - Pesar → "Informe de pesaje": peso promedio anterior vs actual por lote (si ganó o perdió), GMD y kg/mes, gráfica de GMD por animal.
 - Destete → "Informe de destete": venta vs finca por sexo, peso y edad al destete, y animales para venta con precio por animal (hembra/macho) convertido a $/kg. PDF de venta filtrable por sexo (vendor/jspdf).
 - Desde ahora se guarda el lote donde estaba el animal al palparlo o pesarlo.
+
+## Versión 6.1.0
+- PDF de destete: sección aparte "Hembras que quedan en finca" (número, número nuevo, edad, madre, peso, promedio y kg total). Sale con el filtro Todos o Hembras; si no hay venta, el PDF trae solo las hembras para finca.
+- Programar movimientos: botones Preñadas / Vacías / Todas. Las vacías se filtran por el resultado de la última palpación (por ejemplo DESCARTE).
+
+## Versión 6.2.0
+- Venta: los machos con "torete" en la observación forman el grupo Toretes, con su propio precio por animal, $/kg y sección en el PDF.

@@ -1,6 +1,6 @@
 'use strict';
 /* Corral - recolector de datos. Todo vive en el celular (IndexedDB). */
-const VERSION = '6.0.0';
+const VERSION = '6.2.0';
 const BACKUP_SHEET = '_respaldo';
 const CFG = {
   hlMin: 80, hlMax: 350, mlMin: 80, mlMax: 500, entoreMin: 295, destMin: 80, destMax: 190,
@@ -277,7 +277,7 @@ async function descargarFotos(){
 }
 /* ======================= INFORMES ======================= */
 const INF_TXT = {palp:'Informe de palpación', peso:'Informe de pesaje', dest:'Informe de destete'};
-let INF = {lote:''}, V = {sexo:'', pH:'', pM:''}, infListas = {};
+let INF = {lote:''}, V = {sexo:'', pH:'', pM:'', pT:''}, infListas = {};
 const pct = (a,b) => b ? Math.round(a/b*1000)/10 : 0;
 /* lote donde estaba el animal cuando se registró (antes de moverlo en ese momento) */
 const loteReg = (a,r) => r.lote || (a.w.mov && a.w.mov.ts < r.ts ? a.w.mov.a : a.lote);
@@ -397,12 +397,24 @@ function infDest(){
   <h3>Animales para venta</h3>
   <div class="chips">${[['','Todos'],['H','Hembras'],['M','Machos']].map(([v,t])=>`<button class="opt ${V.sexo===v?'on':''}" data-vsx="${v}">${t}</button>`).join('')}</div>
   <div class="gr2">${V.sexo!=='M'?`<div class="field"><label>Precio por hembra ($)</label><input data-v="pH" inputmode="numeric" placeholder="Ej. 1.800.000" value="${V.pH?Number(V.pH).toLocaleString('es-CO'):''}"></div>`:''}
-  ${V.sexo!=='H'?`<div class="field"><label>Precio por macho ($)</label><input data-v="pM" inputmode="numeric" placeholder="Ej. 2.000.000" value="${V.pM?Number(V.pM).toLocaleString('es-CO'):''}"></div>`:''}</div>
+  ${V.sexo!=='H'?`<div class="field"><label>Precio por macho ($)</label><input data-v="pM" inputmode="numeric" placeholder="Ej. 2.000.000" value="${V.pM?Number(V.pM).toLocaleString('es-CO'):''}"></div>`:''}
+  ${V.sexo!=='H'?`<div class="field"><label>Precio por torete ($) · ${ventaLista().filter(esTorete).length} con "torete" en observación</label><input data-v="pT" inputmode="numeric" placeholder="Ej. 2.600.000" value="${V.pT?Number(V.pT).toLocaleString('es-CO'):''}"></div>`:''}</div>
   <div id="ventaRes">${ventaResumenHTML()}</div>
+  ${(()=>{ const h=fincaHembras(), cp=h.filter(c=>c.w.dest.peso>0), kg=cp.reduce((s,c)=>s+c.w.dest.peso,0);
+    return h.length?`<div class="alert g">Hembras que quedan en finca: <b>${h.length}</b> · peso promedio <b>${cp.length?num(kg/cp.length,1)+' kg':'—'}</b>${h.length-cp.length?` · ${h.length-cp.length} sin peso`:''}. Van en el PDF en una sección aparte${V.sexo==='M'?' (elija Todos o Hembras)':''}.</div>`:''; })()}
   <button class="big" data-a="pdfVenta">📄 Generar PDF de venta</button>`;
 }
+function fincaHembras(){ return order.map(i=>animals.get(i)).filter(c=>c.w.dest&&c.w.dest.dec==='si'&&c.w.dest.dst==='finca'&&c.sexo==='H'&&(!INF.lote||c.lote===INF.lote)); }
 function ventaLista(){ return order.map(i=>animals.get(i)).filter(c=>c.w.dest&&c.w.dest.dec==='si'&&c.w.dest.dst==='venta'&&(!INF.lote||c.lote===INF.lote)&&(!V.sexo||(V.sexo==='H'?c.sexo==='H':c.sexo!=='H'))); }
-const precioDe = c => Number(c.sexo==='H'?V.pH:V.pM)||0;
+/* Torete: macho para venta con "torete" en la observación (de la cría, o de la madre en Destete) */
+function esTorete(c){
+  if(c.sexo==='H') return false;
+  const m=c.w.dest&&c.w.dest.madre&&animals.get(c.w.dest.madre);
+  return /torete/i.test(c.w.obs||'')||!!(m&&m.w.destMadre===c.id&&/torete/i.test(m.w.obs||''));
+}
+const tipoVenta = c => c.sexo==='H'?'Hembra':esTorete(c)?'Torete':'Macho';
+const gruposVenta = l => [['Hembras',l.filter(c=>c.sexo==='H')],['Machos',l.filter(c=>c.sexo!=='H'&&!esTorete(c))],['Toretes',l.filter(esTorete)]].filter(([,x])=>x.length);
+const precioDe = c => Number(c.sexo==='H'?V.pH:esTorete(c)?V.pT:V.pM)||0;
 function ventaCalc(l){
   const cp=l.filter(c=>c.w.dest.peso>0), kg=cp.reduce((s,c)=>s+c.w.dest.peso,0), pr=l.reduce((s,c)=>s+precioDe(c),0), prP=cp.reduce((s,c)=>s+precioDe(c),0);
   return {n:l.length, nP:cp.length, kg, prom:cp.length?kg/cp.length:null, edad:l.length?l.reduce((s,c)=>s+edadDest(c),0)/l.length:null, precio:pr, pkg:kg&&prP?prP/kg:null};
@@ -410,7 +422,7 @@ function ventaCalc(l){
 const pesos$ = v => '$' + Math.round(v).toLocaleString('es-CO');
 function ventaResumenHTML(){
   const l=ventaLista(); if(!l.length) return '<p class="hint">No hay animales para venta con este filtro.</p>';
-  const g=[['Hembras',l.filter(c=>c.sexo==='H')],['Machos',l.filter(c=>c.sexo!=='H')]].filter(([,x])=>x.length); if(g.length>1) g.push(['Total',l]);
+  const g=gruposVenta(l); if(g.length>1) g.push(['Total',l]);
   return `<table class="mtab rep"><thead><tr><th></th><th class="n">N</th><th class="n">Peso prom.</th><th class="n">Kg total</th><th class="n">Precio total</th><th class="n">$/kg</th></tr></thead><tbody>
   ${g.map(([t,x])=>{const c=ventaCalc(x);return `<tr class="${t==='Total'?'tot':''}"><td><b>${t}</b></td><td class="n">${c.n}${c.nP<c.n?`<small>${c.n-c.nP} sin peso</small>`:''}</td><td class="n">${c.prom!=null?num(c.prom,1):'—'}</td><td class="n">${num(c.kg,0)}</td><td class="n">${c.precio?pesos$(c.precio):'—'}</td><td class="n">${c.pkg?pesos$(c.pkg):'—'}</td></tr>`;}).join('')}
   </tbody></table><p class="hint tlnote">$/kg = precio de los animales con peso ÷ sus kilos. Los animales sin peso no entran en promedios ni en $/kg.</p>`;
@@ -421,15 +433,16 @@ async function cargarJsPDF(){
     await new Promise((ok,no)=>{ const s=document.createElement('script'); s.src=src; s.onload=ok; s.onerror=()=>no(new Error(src)); document.head.appendChild(s); });
 }
 async function pdfVenta(){
-  const l=ventaLista(); if(!l.length) return alertBox('Sin animales','No hay animales para venta con este filtro.');
+  const l=ventaLista(), hf=V.sexo!=='M'?fincaHembras():[];
+  if(!l.length&&!hf.length) return alertBox('Sin animales','No hay animales para venta ni hembras para finca con este filtro.');
   try{ await cargarJsPDF(); }catch(e){ return alertBox('No se pudo crear el PDF','Abra la app una vez con internet para que descargue el generador de PDF.'); }
   const {jsPDF}=window.jspdf, doc=new jsPDF({unit:'mm',format:'letter'}), W=doc.internal.pageSize.getWidth();
   const filtro=[V.sexo==='H'?'Hembras':V.sexo==='M'?'Machos':'Hembras y machos', INF.lote?'Lote '+INF.lote:'Todos los lotes'].join(' · ');
-  doc.setFont('helvetica','bold'); doc.setFontSize(16); doc.text('Animales para venta',14,18);
+  doc.setFont('helvetica','bold'); doc.setFontSize(16); doc.text(l.length?(hf.length?'Destete: venta y hembras para finca':'Animales para venta'):'Hembras que quedan en finca',14,18);
   doc.setFont('helvetica','normal'); doc.setFontSize(10.5); doc.text(`${meta.finca} · ${fmtD(today())} · ${filtro}`,14,25);
   let y=31;
-  const grupos=[['Hembras',l.filter(c=>c.sexo==='H')],['Machos',l.filter(c=>c.sexo!=='H')]].filter(([,x])=>x.length);
-  const fila=(c,i)=>[i+1,c.id,c.sexo==='H'?'Hembra':'Macho',num(edadDest(c),1),c.w.dest.madre||'—',c.w.dest.peso?num(c.w.dest.peso,1):'—',precioDe(c)?pesos$(precioDe(c)):'—',precioDe(c)&&c.w.dest.peso?pesos$(precioDe(c)/c.w.dest.peso):'—'];
+  const grupos=gruposVenta(l);
+  const fila=(c,i)=>[i+1,c.id,tipoVenta(c),num(edadDest(c),1),c.w.dest.madre||'—',c.w.dest.peso?num(c.w.dest.peso,1):'—',precioDe(c)?pesos$(precioDe(c)):'—',precioDe(c)&&c.w.dest.peso?pesos$(precioDe(c)/c.w.dest.peso):'—'];
   for(const [t,x] of grupos){
     const c=ventaCalc(x.sort((a,b)=>a.id.localeCompare(b.id,'es',{numeric:true})));
     doc.setFont('helvetica','bold'); doc.setFontSize(12.5); doc.text(`${t} (${c.n})`,14,y); y+=2;
@@ -451,8 +464,23 @@ async function pdfVenta(){
   }
   doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(90);
   const sinP=l.filter(c=>!(c.w.dest.peso>0)).length;
-  doc.text(doc.splitTextToSize(`Precio por animal: ${V.pH?'hembra '+pesos$(V.pH):''}${V.pH&&V.pM?' · ':''}${V.pM?'macho '+pesos$(V.pM):''}${!V.pH&&!V.pM?'no ingresado':''}. $/kg = precio de los animales con peso ÷ sus kilos.${sinP?` ${sinP} animales sin peso al destete no entran en promedios ni en $/kg.`:''} Edad en meses al momento del destete. Generado con Corral ${VERSION}.`,W-28),14,Math.min(y,270));
-  const name=`Venta_${(meta.finca||'finca').replace(/[^\w-]+/g,'_')}_${V.sexo==='H'?'hembras_':V.sexo==='M'?'machos_':''}${today()}.pdf`;
+  if(l.length) doc.text(doc.splitTextToSize(`Precio por animal: ${V.pH?'hembra '+pesos$(V.pH):''}${V.pH&&V.pM?' · ':''}${V.pM?'macho '+pesos$(V.pM):''}${V.pT?' · torete '+pesos$(V.pT):''}${!V.pH&&!V.pM&&!V.pT?'no ingresado':''}. Toretes: machos con "torete" en la observación. $/kg = precio de los animales con peso ÷ sus kilos.${sinP?` ${sinP} animales sin peso al destete no entran en promedios ni en $/kg.`:''} Edad en meses al momento del destete. Generado con Corral ${VERSION}.`,W-28),14,Math.min(y,270));
+  if(hf.length){
+    const x=hf.sort((a,b)=>a.id.localeCompare(b.id,'es',{numeric:true})), cp=x.filter(c=>c.w.dest.peso>0), kg=cp.reduce((s,c)=>s+c.w.dest.peso,0);
+    const ed=x.reduce((s,c)=>s+edadDest(c),0)/x.length;
+    if(l.length){ doc.addPage(); y=20; }
+    doc.setFont('helvetica','bold'); doc.setFontSize(12.5); doc.setTextColor(0); doc.text(`Hembras que quedan en finca (${x.length})`,14,y); y+=2;
+    doc.autoTable({startY:y,head:[['#','Número','Número nuevo','Edad (m)','Madre','Peso (kg)']],
+      body:x.map((c,i)=>[i+1,c.id,c.w.dest.nuevo||'—',num(edadDest(c),1),c.w.dest.madre||'—',c.w.dest.peso?num(c.w.dest.peso,1):'—']),
+      foot:[['','Promedio / total','',num(ed,1),'',`${cp.length?num(kg/cp.length,1):'—'} prom. · ${num(kg,0)} total`]],
+      theme:'grid',styles:{fontSize:9,cellPadding:1.6},headStyles:{fillColor:[44,122,75]},footStyles:{fillColor:[221,239,224],textColor:[23,35,27],fontStyle:'bold'},
+      columnStyles:{0:{halign:'right',cellWidth:9},3:{halign:'right'},5:{halign:'right'}},margin:{left:14,right:14},showFoot:'lastPage',
+      didParseCell:d=>{ if(d.section!=='body'&&[0,3,5].includes(d.column.index)) d.cell.styles.halign='right'; }});
+    y=doc.lastAutoTable.finalY+8;
+    if(x.length-cp.length){ doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(90); doc.text(`${x.length-cp.length} hembras sin peso al destete no entran en el promedio.`,14,Math.min(y,270)); y+=6; }
+  }
+  if(!l.length){ doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(90); doc.text(`Edad en meses al momento del destete. Generado con Corral ${VERSION}.`,14,Math.min(y,270)); }
+  const name=`${l.length?'Venta':'Finca_hembras'}_${(meta.finca||'finca').replace(/[^\w-]+/g,'_')}_${V.sexo==='H'?'hembras_':V.sexo==='M'?'machos_':''}${today()}.pdf`;
   const blob=doc.output('blob'), file=new File([blob],name,{type:'application/pdf'});
   if(navigator.canShare&&navigator.canShare({files:[file]})){ try{ await navigator.share({files:[file],title:name}); return; }catch(e){ if(e.name==='AbortError') return; } }
   const url=URL.createObjectURL(blob), a=document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
@@ -722,7 +750,7 @@ function alertasMov(a){
   if(a.w.destMadre&&a.w.mov&&a.w.mov.motivo==='Destete')
     h+=`<div class="alert r big"><b>SEPARAR → ${esc(a.w.mov.a)}</b><br>Se movió a ${esc(a.w.mov.a)} por destete de la cría ${esc(a.w.destMadre)} (${fmtTs(a.w.mov.ts)}).</div>`;
   const pg=meta.prog&&meta.prog[a.id], e=pg&&progEstado(a);
-  if(pg&&e.k==='pend') h+=`<div class="alert a big"><b>MOVER A ${esc(pg.a)}</b><br>Movimiento programado el ${fmtTs(pg.ts)} con ${pg.gest} días de gestación. Ya está seleccionado abajo; si la palpación cambia el destino (vacía, descarte), cámbielo antes de guardar.</div>`;
+  if(pg&&e.k==='pend') h+=`<div class="alert a big"><b>MOVER A ${esc(pg.a)}</b><br>Movimiento programado el ${fmtTs(pg.ts)}${pg.gest?` con ${pg.gest} días de gestación`:' (estaba vacía)'}. Ya está seleccionado abajo; si la palpación cambia el destino (vacía, descarte), cámbielo antes de guardar.</div>`;
   else if(pg) h+=`<div class="alert b">Movimiento programado a ${esc(pg.a)}: ${esc(e.t)}.</div>`;
   return h;
 }
@@ -997,7 +1025,7 @@ function viewMov(){
 /* ---- programar movimientos por días de gestación ----
    Se guardan en meta.prog = {número: {a: lote destino, de: lote origen, gest: días al programar, ts}}.
    En Palpar la vaca muestra la alerta y trae el movimiento preseleccionado; solo se mueve al guardar. */
-let G = {de:'', min:'', max:'', a:'', excl:{}};
+let G = {de:'', min:'', max:'', a:'', est:'Preñada', det:'', excl:{}};
 function progEstado(a){
   const p=meta.prog&&meta.prog[a.id]; if(!p) return null;
   if(loteNow(a)===p.a) return {k:'ok',t:'movida'};
@@ -1008,36 +1036,43 @@ const progPend = a => { const p=meta.prog&&meta.prog[a.id]; return p&&progEstado
 function candidatos(){
   if(!G.de) return [];
   const mn=parseInt(G.min,10), mx=parseInt(G.max,10);
-  return order.map(i=>animals.get(i)).filter(a=>loteNow(a)===G.de&&estadoNow(a)==='Preñada'&&
-    (!Number.isFinite(mn)||gestNow(a)>=mn)&&(!Number.isFinite(mx)||gestNow(a)<=mx)).sort((x,y)=>gestNow(y)-gestNow(x));
+  return order.map(i=>animals.get(i)).filter(a=>{
+    if(loteNow(a)!==G.de||!puedePalpar(a)) return false;
+    const e=estadoNow(a);
+    if(e==='Preñada') return G.est!=='Vacía'&&(!Number.isFinite(mn)||gestNow(a)>=mn)&&(!Number.isFinite(mx)||gestNow(a)<=mx);
+    return G.est!=='Preñada'&&(!G.det||(detNow(a)||'Sin dato')===G.det);
+  }).sort((x,y)=>gestNow(y)-gestNow(x)||x.id.localeCompare(y.id,'es',{numeric:true}));
 }
 function progListHTML(){
   if(!G.de) return '<p class="hint">Elija el lote que va a programar.</p>';
   const c=candidatos(), sel=c.filter(a=>!G.excl[a.id]);
-  if(!c.length) return '<p class="hint">Ninguna vaca preñada de ese lote cumple el filtro.</p>';
+  if(!c.length) return '<p class="hint">Ninguna vaca de ese lote cumple el filtro.</p>';
   return `<p class="hint">${c.length} vacas cumplen el filtro · ${sel.length} seleccionadas. Toque una para quitarla o volver a incluirla.</p>
   <div class="plist">${c.map(a=>{ const p=meta.prog&&meta.prog[a.id], on=!G.excl[a.id];
-    return `<button class="res chk ${on?'':'off'}" data-gx="${esc(a.id)}"><i class="ck">${on?'✓':''}</i><b>${esc(a.id)}</b><span><b class="gd">${gestNow(a)} d</b> · ${esc(colorTxt(a))} · ${esc(ieTxt(a))}${p&&progEstado(a).k==='pend'?` · <em>ya programada → ${esc(p.a)}</em>`:''}</span></button>`; }).join('')}</div>
+    return `<button class="res chk ${on?'':'off'}" data-gx="${esc(a.id)}"><i class="ck">${on?'✓':''}</i><b>${esc(a.id)}</b><span>${estadoNow(a)==='Preñada'?`<b class="gd">Preñada ${gestNow(a)} d</b>`:`<b class="vd">Vacía${detNow(a)?' '+esc(detNow(a)):''}</b>`} · ${esc(colorTxt(a))} · ${esc(ieTxt(a))}${p&&progEstado(a).k==='pend'?` · <em>ya programada → ${esc(p.a)}</em>`:''}</span></button>`; }).join('')}</div>
   <button class="big" data-a="programar" ${sel.length&&G.a?'':'disabled'}>${G.a?`Programar ${sel.length} vacas → ${esc(G.a)}`:'Elija el lote de destino'}</button>`;
 }
 function viewProgramar(){
   const opt=(v,t,c)=>`<option value="${esc(v)}" ${c===v?'selected':''}>${esc(t)}</option>`;
-  const conPren={}; for(const id of order){ const a=animals.get(id); if(estadoNow(a)==='Preñada') conPren[loteNow(a)]=(conPren[loteNow(a)]||0)+1; }
-  const lotes=Object.keys(conPren).sort((x,y)=>x.localeCompare(y,'es'));
+  const cP={}, cV={}; for(const id of order){ const a=animals.get(id); if(!puedePalpar(a)) continue; const l=loteNow(a); if(estadoNow(a)==='Preñada') cP[l]=(cP[l]||0)+1; else cV[l]=(cV[l]||0)+1; }
+  const lotes=[...new Set([...Object.keys(cP),...Object.keys(cV)])].sort((x,y)=>x.localeCompare(y,'es'));
+  const dets={}; for(const id of order){ const a=animals.get(id); if(G.de&&loteNow(a)===G.de&&puedePalpar(a)&&estadoNow(a)!=='Preñada'){ const d=detNow(a)||'Sin dato'; dets[d]=(dets[d]||0)+1; } }
   const dest=meta.lotes.filter(l=>l!==G.de);
   const pr=Object.entries(meta.prog||{}).map(([id,p])=>({id,p,a:animals.get(id)})).filter(x=>x.a).sort((x,y)=>x.p.a.localeCompare(y.p.a,'es')||y.p.gest-x.p.gest);
   const nPend=pr.filter(x=>progEstado(x.a).k==='pend').length;
   return `<div class="card progf"><h3>Programar movimientos</h3>
-  <p class="hint" style="text-align:left;margin:0">Filtre por días de gestación las vacas de un lote. Cuando pasen por Palpar les aparecerá la alerta con el lote destino ya seleccionado; el movimiento solo se guarda al guardar la palpación.</p>
-  <div class="field"><label>Lote a programar</label><select data-g="de">${opt('','Elija un lote',G.de)+lotes.map(l=>opt(l,`${l} (${conPren[l]} preñadas)`,G.de)).join('')}</select></div>
-  <div class="gr2"><div class="field"><label>Gestación desde (días)</label><input data-g="min" inputmode="numeric" value="${esc(G.min)}" placeholder="Ej. 180"></div>
-  <div class="field"><label>Hasta (días, opcional)</label><input data-g="max" inputmode="numeric" value="${esc(G.max)}" placeholder="Sin límite"></div></div>
+  <p class="hint" style="text-align:left;margin:0">Filtre las vacas de un lote: preñadas por días de gestación, o vacías (por ejemplo, las que van para descarte). Cuando pasen por Palpar les aparecerá la alerta con el lote destino ya seleccionado; el movimiento solo se guarda al guardar la palpación.</p>
+  <div class="field"><label>Lote a programar</label><select data-g="de">${opt('','Elija un lote',G.de)+lotes.map(l=>opt(l,`${l} (${cP[l]||0} preñadas · ${cV[l]||0} vacías)`,G.de)).join('')}</select></div>
+  <div class="seg c3e">${[['Preñada','Preñadas'],['Vacía','Vacías'],['','Todas']].map(([v,t])=>`<button data-gest="${v}" class="${G.est===v?'on':''}">${t}</button>`).join('')}</div>
+  ${G.est!=='Vacía'?`<div class="gr2"><div class="field"><label>Gestación desde (días)</label><input data-g="min" inputmode="numeric" value="${esc(G.min)}" placeholder="Ej. 180"></div>
+  <div class="field"><label>Hasta (días, opcional)</label><input data-g="max" inputmode="numeric" value="${esc(G.max)}" placeholder="Sin límite"></div></div>`:''}
+  ${G.est!=='Preñada'&&G.de&&Object.keys(dets).length?`<div class="field"><label>Vacías: resultado de la última palpación</label><div class="chips"><button class="opt ${G.det?'':'on'}" data-gdet="">Todas</button>${Object.entries(dets).sort((a,b)=>b[1]-a[1]).map(([d,n])=>`<button class="opt ${G.det===d?'on':''}" data-gdet="${esc(d)}">${esc(d)} (${n})</button>`).join('')}</div></div>`:''}
   <div class="field"><label>Mover al lote</label><select data-g="a">${opt('','Elija el lote destino',G.a)+dest.map(l=>opt(l,l,G.a)).join('')}<option value="__otro">Otro lote…</option></select></div>
   </div>
   <div id="progList" class="progl">${progListHTML()}</div>
   <h3 style="margin-top:calc(8px*var(--k))">Movimientos programados${pr.length?` · ${nPend} pendientes de ${pr.length}`:''}</h3>
   ${pr.length?`<table class="mtab"><thead><tr><th>Vaca</th><th>Origen → destino</th><th class="n">Gest.</th><th>Estado</th><th></th></tr></thead><tbody>
-  ${pr.map(({id,p,a})=>{const e=progEstado(a); return `<tr><td><b>${esc(id)}</b></td><td>${esc(p.de)} → <b>${esc(p.a)}</b><small>${fmtTs(p.ts)}</small></td><td class="n">${p.gest}</td><td><span class="tag ${e.k==='pend'?'a':e.k==='ok'?'g':''}">${esc(e.t)}</span></td><td>${e.k==='pend'?`<button class="x" data-pcan="${esc(id)}" aria-label="Quitar">✕</button>`:''}</td></tr>`;}).join('')}
+  ${pr.map(({id,p,a})=>{const e=progEstado(a); return `<tr><td><b>${esc(id)}</b></td><td>${esc(p.de)} → <b>${esc(p.a)}</b><small>${fmtTs(p.ts)}</small></td><td class="n">${p.gest?p.gest:'Vacía'}</td><td><span class="tag ${e.k==='pend'?'a':e.k==='ok'?'g':''}">${esc(e.t)}</span></td><td>${e.k==='pend'?`<button class="x" data-pcan="${esc(id)}" aria-label="Quitar">✕</button>`:''}</td></tr>`;}).join('')}
   </tbody></table>${nPend?`<button class="big sec" data-a="progCancel">Quitar los ${nPend} pendientes</button>`:''}`:'<p class="hint">Aún no hay movimientos programados.</p>'}`;
 }
 async function programar(){
@@ -1345,6 +1380,8 @@ document.addEventListener('click',async e=>{
   if(d.ilote!==undefined){ INF.lote=d.ilote; return abrirInforme(); }
   if(d.vsx!==undefined){ V.sexo=d.vsx; return abrirInforme(); }
   if(d.ilist) return verListaInf(d.ilist);
+  if(d.gest!==undefined){ G.est=d.gest; G.excl={}; if(G.est==='Preñada') G.det=''; return renderMain(); }
+  if(d.gdet!==undefined){ G.det=d.gdet; G.excl={}; return renderMain(); }
   if(d.pd) return verPendDest(d.pd);
   if(d.gx){ G.excl[d.gx]=!G.excl[d.gx]; $('#progList').innerHTML=progListHTML(); return; }
   if(d.pcan){ if(await confirmBox('Quitar programación',`La vaca ${d.pcan} ya no tendrá movimiento programado.`,'Quitar',true)) await quitarProg([d.pcan]); return; }
@@ -1387,7 +1424,7 @@ document.addEventListener('input',e=>{
   const el=e.target, k=el.dataset.f;
   if(el.id==='q'){ F[tab].q=el.value.toUpperCase(); return pintarResultados(); }
   if(el.dataset.l==='q'){ L.q=el.value; $('#listBody').innerHTML=listBody(); return; }
-  if(el.dataset.v){ const n=el.value.replace(/\D/g,''); V[el.dataset.v]=n; el.value=n?Number(n).toLocaleString('es-CO'):''; meta.venta={pH:V.pH,pM:V.pM}; saveMeta(); const r=$('#ventaRes'); if(r) r.innerHTML=ventaResumenHTML(); return; }
+  if(el.dataset.v){ const n=el.value.replace(/\D/g,''); V[el.dataset.v]=n; el.value=n?Number(n).toLocaleString('es-CO'):''; meta.venta={pH:V.pH,pM:V.pM,pT:V.pT}; saveMeta(); const r=$('#ventaRes'); if(r) r.innerHTML=ventaResumenHTML(); return; }
   if(el.classList.contains('fecha')){ const n=el.value.replace(/\D/g,'').slice(0,8); el.value=n.length>4?`${n.slice(0,2)}/${n.slice(2,4)}/${n.slice(4)}`:n.length>2?`${n.slice(0,2)}/${n.slice(2)}`:n; const er=document.getElementById(el.id+'E'); if(er) er.textContent=''; return; }
   if(el.dataset.g&&el.tagName==='INPUT'){ G[el.dataset.g]=el.value.replace(/\D/g,''); G.excl={}; $('#progList').innerHTML=progListHTML(); return; }
   if(!k||!F[tab]) return;
