@@ -1,6 +1,6 @@
 'use strict';
 /* Corral - recolector de datos. Todo vive en el celular (IndexedDB). */
-const VERSION = '6.2.0';
+const VERSION = '6.3.0';
 const BACKUP_SHEET = '_respaldo';
 const CFG = {
   hlMin: 80, hlMax: 350, mlMin: 80, mlMax: 500, entoreMin: 295, destMin: 80, destMax: 190,
@@ -367,13 +367,19 @@ function infPeso(){
 }
 
 /* ---------- Destete ---------- */
-const edadDest = c => c.emes + Math.max(0,daysBetween(meta.baseDate,c.w.dest.ts.slice(0,10)))/30.4375;
+const edadDest = c => c.emes + Math.max(0,daysBetween(meta.baseDate,(c.w.dest?c.w.dest.ts:(c.w.peso||c.w.mov||{}).ts||meta.baseDate+' ').slice(0,10)))/30.4375;
+/* Huérfanos: animales de levante (no crías) movidos a un lote de venta, normalmente desde Pesar */
+const esLoteVenta = l => l===CFG.loteVenta || /venta/i.test(l||'');
+const esHuerfano = a => !esCria(a) && !a.w.dest && esLoteVenta(loteNow(a)) && !esLoteVenta(a.lote);
+const pesoV = c => c.w.dest ? (c.w.dest.peso||0) : (c.w.peso&&c.w.peso.peso)||0;
+const madreV = c => c.w.dest ? (c.w.dest.madre||'') : (c.madre||'');
 function histo(vals,bins){ return bins.map(([t,f])=>({lab:t,val:vals.filter(f).length})); }
 function infDest(){
   const dec=order.map(i=>animals.get(i)).filter(c=>c.w.dest);
-  if(!dec.length) return '<p class="hint">Aún no hay destetes registrados.</p>';
+  if(!dec.length&&!order.some(i=>esHuerfano(animals.get(i)))) return '<p class="hint">Aún no hay destetes registrados.</p>';
   const des=dec.filter(c=>c.w.dest.dec==='si'), no=dec.length-des.length;
-  const lotes=[...new Set(des.map(c=>c.lote))].sort((x,y)=>x.localeCompare(y,'es'));
+  const hue=order.map(i=>animals.get(i)).filter(esHuerfano);
+  const lotes=[...new Set([...des.map(c=>c.lote),...hue.map(c=>c.lote)])].sort((x,y)=>x.localeCompare(y,'es'));
   const sel=des.filter(c=>!INF.lote||c.lote===INF.lote);
   const venta=sel.filter(c=>c.w.dest.dst==='venta'), finca=sel.filter(c=>c.w.dest.dst==='finca');
   const conP=sel.filter(c=>c.w.dest.peso>0), pesos=conP.map(c=>c.w.dest.peso), edades=sel.map(edadDest);
@@ -399,24 +405,25 @@ function infDest(){
   <div class="gr2">${V.sexo!=='M'?`<div class="field"><label>Precio por hembra ($)</label><input data-v="pH" inputmode="numeric" placeholder="Ej. 1.800.000" value="${V.pH?Number(V.pH).toLocaleString('es-CO'):''}"></div>`:''}
   ${V.sexo!=='H'?`<div class="field"><label>Precio por macho ($)</label><input data-v="pM" inputmode="numeric" placeholder="Ej. 2.000.000" value="${V.pM?Number(V.pM).toLocaleString('es-CO'):''}"></div>`:''}
   ${V.sexo!=='H'?`<div class="field"><label>Precio por torete ($) · ${ventaLista().filter(esTorete).length} con "torete" en observación</label><input data-v="pT" inputmode="numeric" placeholder="Ej. 2.600.000" value="${V.pT?Number(V.pT).toLocaleString('es-CO'):''}"></div>`:''}</div>
+  ${(()=>{ const h=hue.filter(c=>!INF.lote||c.lote===INF.lote); return h.length?`<div class="alert b">Incluye <b>${h.length} huérfano${h.length>1?'s':''}</b> (levante movidos a ${esc(CFG.loteVenta)}): ${h.map(c=>esc(c.id)+' '+(c.sexo==='H'?'H':'M')+(pesoV(c)?' '+num(pesoV(c),0)+' kg':'')).join(', ')}.</div>`:''; })()}
   <div id="ventaRes">${ventaResumenHTML()}</div>
   ${(()=>{ const h=fincaHembras(), cp=h.filter(c=>c.w.dest.peso>0), kg=cp.reduce((s,c)=>s+c.w.dest.peso,0);
     return h.length?`<div class="alert g">Hembras que quedan en finca: <b>${h.length}</b> · peso promedio <b>${cp.length?num(kg/cp.length,1)+' kg':'—'}</b>${h.length-cp.length?` · ${h.length-cp.length} sin peso`:''}. Van en el PDF en una sección aparte${V.sexo==='M'?' (elija Todos o Hembras)':''}.</div>`:''; })()}
   <button class="big" data-a="pdfVenta">📄 Generar PDF de venta</button>`;
 }
 function fincaHembras(){ return order.map(i=>animals.get(i)).filter(c=>c.w.dest&&c.w.dest.dec==='si'&&c.w.dest.dst==='finca'&&c.sexo==='H'&&(!INF.lote||c.lote===INF.lote)); }
-function ventaLista(){ return order.map(i=>animals.get(i)).filter(c=>c.w.dest&&c.w.dest.dec==='si'&&c.w.dest.dst==='venta'&&(!INF.lote||c.lote===INF.lote)&&(!V.sexo||(V.sexo==='H'?c.sexo==='H':c.sexo!=='H'))); }
+function ventaLista(){ return order.map(i=>animals.get(i)).filter(c=>(c.w.dest&&c.w.dest.dec==='si'&&c.w.dest.dst==='venta'||esHuerfano(c))&&(!INF.lote||c.lote===INF.lote)&&(!V.sexo||(V.sexo==='H'?c.sexo==='H':c.sexo!=='H'))); }
 /* Torete: macho para venta con "torete" en la observación (de la cría, o de la madre en Destete) */
 function esTorete(c){
   if(c.sexo==='H') return false;
-  const m=c.w.dest&&c.w.dest.madre&&animals.get(c.w.dest.madre);
+  const m=madreV(c)&&animals.get(madreV(c));
   return /torete/i.test(c.w.obs||'')||!!(m&&m.w.destMadre===c.id&&/torete/i.test(m.w.obs||''));
 }
-const tipoVenta = c => c.sexo==='H'?'Hembra':esTorete(c)?'Torete':'Macho';
+const tipoVenta = c => (c.sexo==='H'?'Hembra':esTorete(c)?'Torete':'Macho')+(esHuerfano(c)?' (huérfano)':'');
 const gruposVenta = l => [['Hembras',l.filter(c=>c.sexo==='H')],['Machos',l.filter(c=>c.sexo!=='H'&&!esTorete(c))],['Toretes',l.filter(esTorete)]].filter(([,x])=>x.length);
 const precioDe = c => Number(c.sexo==='H'?V.pH:esTorete(c)?V.pT:V.pM)||0;
 function ventaCalc(l){
-  const cp=l.filter(c=>c.w.dest.peso>0), kg=cp.reduce((s,c)=>s+c.w.dest.peso,0), pr=l.reduce((s,c)=>s+precioDe(c),0), prP=cp.reduce((s,c)=>s+precioDe(c),0);
+  const cp=l.filter(c=>pesoV(c)>0), kg=cp.reduce((s,c)=>s+pesoV(c),0), pr=l.reduce((s,c)=>s+precioDe(c),0), prP=cp.reduce((s,c)=>s+precioDe(c),0);
   return {n:l.length, nP:cp.length, kg, prom:cp.length?kg/cp.length:null, edad:l.length?l.reduce((s,c)=>s+edadDest(c),0)/l.length:null, precio:pr, pkg:kg&&prP?prP/kg:null};
 }
 const pesos$ = v => '$' + Math.round(v).toLocaleString('es-CO');
@@ -442,7 +449,7 @@ async function pdfVenta(){
   doc.setFont('helvetica','normal'); doc.setFontSize(10.5); doc.text(`${meta.finca} · ${fmtD(today())} · ${filtro}`,14,25);
   let y=31;
   const grupos=gruposVenta(l);
-  const fila=(c,i)=>[i+1,c.id,tipoVenta(c),num(edadDest(c),1),c.w.dest.madre||'—',c.w.dest.peso?num(c.w.dest.peso,1):'—',precioDe(c)?pesos$(precioDe(c)):'—',precioDe(c)&&c.w.dest.peso?pesos$(precioDe(c)/c.w.dest.peso):'—'];
+  const fila=(c,i)=>[i+1,c.id,tipoVenta(c),num(edadDest(c),1),madreV(c)||'—',pesoV(c)?num(pesoV(c),1):'—',precioDe(c)?pesos$(precioDe(c)):'—',precioDe(c)&&pesoV(c)?pesos$(precioDe(c)/pesoV(c)):'—'];
   for(const [t,x] of grupos){
     const c=ventaCalc(x.sort((a,b)=>a.id.localeCompare(b.id,'es',{numeric:true})));
     doc.setFont('helvetica','bold'); doc.setFontSize(12.5); doc.text(`${t} (${c.n})`,14,y); y+=2;
@@ -463,8 +470,8 @@ async function pdfVenta(){
     y=doc.lastAutoTable.finalY+8;
   }
   doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(90);
-  const sinP=l.filter(c=>!(c.w.dest.peso>0)).length;
-  if(l.length) doc.text(doc.splitTextToSize(`Precio por animal: ${V.pH?'hembra '+pesos$(V.pH):''}${V.pH&&V.pM?' · ':''}${V.pM?'macho '+pesos$(V.pM):''}${V.pT?' · torete '+pesos$(V.pT):''}${!V.pH&&!V.pM&&!V.pT?'no ingresado':''}. Toretes: machos con "torete" en la observación. $/kg = precio de los animales con peso ÷ sus kilos.${sinP?` ${sinP} animales sin peso al destete no entran en promedios ni en $/kg.`:''} Edad en meses al momento del destete. Generado con Corral ${VERSION}.`,W-28),14,Math.min(y,270));
+  const sinP=l.filter(c=>!(pesoV(c)>0)).length;
+  if(l.length) doc.text(doc.splitTextToSize(`Precio por animal: ${V.pH?'hembra '+pesos$(V.pH):''}${V.pH&&V.pM?' · ':''}${V.pM?'macho '+pesos$(V.pM):''}${V.pT?' · torete '+pesos$(V.pT):''}${!V.pH&&!V.pM&&!V.pT?'no ingresado':''}. Toretes: machos con "torete" en la observación. $/kg = precio de los animales con peso ÷ sus kilos.${sinP?` ${sinP} animales sin peso al destete no entran en promedios ni en $/kg.`:''} Edad en meses al momento del destete${l.some(esHuerfano)?'; huérfanos: peso y edad del pesaje':''}. Generado con Corral ${VERSION}.`,W-28),14,Math.min(y,270));
   if(hf.length){
     const x=hf.sort((a,b)=>a.id.localeCompare(b.id,'es',{numeric:true})), cp=x.filter(c=>c.w.dest.peso>0), kg=cp.reduce((s,c)=>s+c.w.dest.peso,0);
     const ed=x.reduce((s,c)=>s+edadDest(c),0)/x.length;

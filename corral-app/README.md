@@ -70,3 +70,6 @@ App instalable (PWA) para registrar datos en corral sin internet. Los datos vive
 
 ## Versión 6.2.0
 - Venta: los machos con "torete" en la observación forman el grupo Toretes, con su propio precio por animal, $/kg y sección en el PDF.
+
+## Versión 6.3.0
+- Huérfanos: animales de levante (HL, ML u otros que no son crías) que se pesan y se mueven a un lote de venta entran en el resumen de venta y en el PDF del informe de destete, con su peso y edad del pesaje, marcados "(huérfano)" y con el precio de hembra, macho o torete.
