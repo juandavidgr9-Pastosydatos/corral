@@ -76,3 +76,6 @@ App instalable (PWA) para registrar datos en corral sin internet. Los datos vive
 
 ## Versión 6.4.0
 - PDF de destete: columna Nombre (propietario, de la columna Nombre de SG; si la cría no tiene, el de la madre). En venta, las filas a nombre de un propietario se resaltan y llevan la columna "Utilidad 50%", con total por grupo, en el resumen y una tabla de utilidades por propietario. En hembras que quedan en finca, las filas a nombre de alguien van subrayadas.
+
+## Versión 6.5.0
+- Programar movimientos: modo "Levante (al pesar)". Se filtran los HL y ML de un lote por su último peso (desde / hasta kg, y por categoría). Al pasar por Pesar sale "MOVER A ..." con el lote ya seleccionado; solo se mueve al guardar el pesaje y se puede cambiar o quitar.

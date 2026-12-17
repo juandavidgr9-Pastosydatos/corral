@@ -1,6 +1,6 @@
 'use strict';
 /* Corral - recolector de datos. Todo vive en el celular (IndexedDB). */
-const VERSION = '6.4.0';
+const VERSION = '6.5.0';
 const BACKUP_SHEET = '_respaldo';
 const CFG = {
   hlMin: 80, hlMax: 350, mlMin: 80, mlMax: 500, entoreMin: 295, destMin: 80, destMax: 190,
@@ -653,7 +653,8 @@ function pick(id){
     F.palp={id, inv:a.w.inv!==false, modo:p?p.res:'', dias:p&&p.res==='P'?p.dias:null, det:p?p.det:'', manual:'', obs:a.w.obs||'', mov:pg?pg.a:''};
   } else if(tab==='peso'){
     const p=a.w.peso;
-    F.peso={id, inv:a.w.inv!==false, valor:p?String(p.peso):'', entore:!!a.w.entore, loteEnt:a.w.entore?a.w.entore.lote:CFG.loteEntore, obs:a.w.obs||'', mov:''};
+    const pgp=progPend(a);
+    F.peso={id, inv:a.w.inv!==false, valor:p?String(p.peso):'', entore:!!a.w.entore, loteEnt:a.w.entore?a.w.entore.lote:CFG.loteEntore, obs:a.w.obs||'', mov:pgp?pgp.a:''};
   } else F.inv={id, inv:a.w.inv!==false, obs:a.w.obs||'', mov:''};
   F[tab]._ini=snap(F[tab]);
   $('#main').scrollTop=0; renderMain();
@@ -785,7 +786,9 @@ function alertasMov(a){
   if(a.w.destMadre&&a.w.mov&&a.w.mov.motivo==='Destete')
     h+=`<div class="alert r big"><b>SEPARAR → ${esc(a.w.mov.a)}</b><br>Se movió a ${esc(a.w.mov.a)} por destete de la cría ${esc(a.w.destMadre)} (${fmtTs(a.w.mov.ts)}).</div>`;
   const pg=meta.prog&&meta.prog[a.id], e=pg&&progEstado(a);
-  if(pg&&e.k==='pend') h+=`<div class="alert a big"><b>MOVER A ${esc(pg.a)}</b><br>Movimiento programado el ${fmtTs(pg.ts)}${pg.gest?` con ${pg.gest} días de gestación`:' (estaba vacía)'}. Ya está seleccionado abajo; si la palpación cambia el destino (vacía, descarte), cámbielo antes de guardar.</div>`;
+  if(pg&&e.k==='pend') h+=pg.tipo==='peso'
+    ? `<div class="alert a big"><b>MOVER A ${esc(pg.a)}</b><br>Movimiento programado el ${fmtTs(pg.ts)} con último peso de ${num(pg.peso)} kg. Ya está seleccionado abajo; si con el peso de hoy no corresponde, cámbielo o quítelo antes de guardar.</div>`
+    : `<div class="alert a big"><b>MOVER A ${esc(pg.a)}</b><br>Movimiento programado el ${fmtTs(pg.ts)}${pg.gest?` con ${pg.gest} días de gestación`:' (estaba vacía)'}. Ya está seleccionado abajo; si la palpación cambia el destino (vacía, descarte), cámbielo antes de guardar.</div>`;
   else if(pg) h+=`<div class="alert b">Movimiento programado a ${esc(pg.a)}: ${esc(e.t)}.</div>`;
   return h;
 }
@@ -883,7 +886,7 @@ function viewPeso(a){
   if(esCria(a)) return `<div class="card">${head(a)}${kv([['Color',colorTxt(a)],['Lote',loteNow(a)]])}</div><div class="alert b">El peso de las crías se registra como peso al destete.</div><button class="big" data-go="dest" data-id="${esc(a.id)}">Ir a Destete con ${esc(a.id)}</button>`;
   if(!PESABLES.includes(a.ea)) return `<div class="card">${head(a)}${kv([['Color',colorTxt(a)],['Lote',loteNow(a)]])}</div><div class="alert a">Solo se pesan hembras de levante (HL) y machos de levante (ML).</div><button class="big sec" data-a="toInv">Ir a inventario manual</button>`;
   return `<div class="card">${head(a)}${kv([['Color',colorTxt(a)],['Lote',loteNow(a)],['Edad',`${num(mesesNow(a))} meses`],['Fecha último peso',fmtD(a.fupeso)],['Último peso',a.upeso?`${num(a.upeso)} kg`:'—'],['GMD anterior',gmdLabel(a)],['I.E.',ieTxt(a),true],comentLine(a)])}</div><!--R-->
-  ${a.w.peso?'<div class="alert b">Ya tiene peso registrado. Puede corregirlo aquí.</div>':''}
+  ${alertasMov(a)}${a.w.peso?'<div class="alert b">Ya tiene peso registrado. Puede corregirlo aquí.</div>':''}
   <div class="field"><label for="fPeso">Peso nuevo (kg)</label><input class="huge" id="fPeso" data-f="valor" inputmode="decimal" value="${esc(f.valor)}" placeholder="kg"></div>
   <div id="live" style="display:flex;flex-direction:column;gap:10px">${livePeso(a,f)}</div>
   ${comunes(a,f,{noMov:f.entore})}
@@ -897,7 +900,9 @@ async function savePeso(){
   w.peso={peso:c.peso,pesoAnt:a.upeso,fechaAnt:a.fupeso,dias:c.dias??null,gmd:c.gmd??null,kgmes:c.kgmes??null,alerta:c.alertas.map(x=>x.t).join(' '),lote:loteNow(a),ts};
   if(ent){ w.entore={lote:f.loteEnt,peso:c.peso,ts}; w.mov={de:a.lote,a:f.loteEnt,motivo:'Entore',ts}; }
   else if(w.entore){ delete w.entore; if(w.mov&&w.mov.motivo==='Entore') delete w.mov; }
+  const pgp=progPend(a);
   aplicarComunes(a,w,f,ts,ent);
+  if(pgp&&w.mov&&w.mov.ts===ts&&w.mov.a===pgp.a) w.mov.motivo='Programado';
   await guardar([[a,w]],`${a.id}: ${num(c.peso)} kg${ent?' · ENTORE':''}`); F.peso={}; render();
 }
 
@@ -1060,16 +1065,26 @@ function viewMov(){
 /* ---- programar movimientos por días de gestación ----
    Se guardan en meta.prog = {número: {a: lote destino, de: lote origen, gest: días al programar, ts}}.
    En Palpar la vaca muestra la alerta y trae el movimiento preseleccionado; solo se mueve al guardar. */
-let G = {de:'', min:'', max:'', a:'', est:'Preñada', det:'', excl:{}};
+let G = {tipo:'vacas', de:'', min:'', max:'', pmin:'', pmax:'', cat:'', a:'', est:'Preñada', det:'', excl:{}};
 function progEstado(a){
   const p=meta.prog&&meta.prog[a.id]; if(!p) return null;
   if(loteNow(a)===p.a) return {k:'ok',t:'movida'};
-  if(a.w.palp&&a.w.palp.ts>=p.ts) return {k:'no',t:`palpada, quedó en ${loteNow(a)}`};
+  if(p.tipo==='peso'){ if(a.w.peso&&a.w.peso.ts>=p.ts) return {k:'no',t:`pesada, quedó en ${loteNow(a)}`}; }
+  else if(a.w.palp&&a.w.palp.ts>=p.ts) return {k:'no',t:`palpada, quedó en ${loteNow(a)}`};
   return {k:'pend',t:'pendiente'};
 }
 const progPend = a => { const p=meta.prog&&meta.prog[a.id]; return p&&progEstado(a).k==='pend'?p:null; };
+const pesoUlt = a => a.w.peso ? a.w.peso.peso : (a.upeso||0);
+const fPesoUlt = a => a.w.peso ? a.w.peso.ts.slice(0,10) : a.fupeso;
+const esLevante = a => PESABLES.includes(eaNow(a)) && !a.w.entore;
+function candLevante(){
+  const mn=parseFloat(G.pmin), mx=parseFloat(G.pmax);
+  return order.map(i=>animals.get(i)).filter(a=>loteNow(a)===G.de&&esLevante(a)&&(!G.cat||eaNow(a)===G.cat)&&
+    (!Number.isFinite(mn)||pesoUlt(a)>=mn)&&(!Number.isFinite(mx)||pesoUlt(a)<=mx)).sort((x,y)=>pesoUlt(y)-pesoUlt(x));
+}
 function candidatos(){
   if(!G.de) return [];
+  if(G.tipo==='levante') return candLevante();
   const mn=parseInt(G.min,10), mx=parseInt(G.max,10);
   return order.map(i=>animals.get(i)).filter(a=>{
     if(loteNow(a)!==G.de||!puedePalpar(a)) return false;
@@ -1081,11 +1096,12 @@ function candidatos(){
 function progListHTML(){
   if(!G.de) return '<p class="hint">Elija el lote que va a programar.</p>';
   const c=candidatos(), sel=c.filter(a=>!G.excl[a.id]);
-  if(!c.length) return '<p class="hint">Ninguna vaca de ese lote cumple el filtro.</p>';
-  return `<p class="hint">${c.length} vacas cumplen el filtro · ${sel.length} seleccionadas. Toque una para quitarla o volver a incluirla.</p>
+  const lev=G.tipo==='levante', qn=lev?'animales':'vacas';
+  if(!c.length) return `<p class="hint">Ningún animal de ese lote cumple el filtro.</p>`;
+  return `<p class="hint">${c.length} ${qn} cumplen el filtro · ${sel.length} seleccionadas. Toque una para quitarla o volver a incluirla.</p>
   <div class="plist">${c.map(a=>{ const p=meta.prog&&meta.prog[a.id], on=!G.excl[a.id];
-    return `<button class="res chk ${on?'':'off'}" data-gx="${esc(a.id)}"><i class="ck">${on?'✓':''}</i><b>${esc(a.id)}</b><span>${estadoNow(a)==='Preñada'?`<b class="gd">Preñada ${gestNow(a)} d</b>`:`<b class="vd">Vacía${detNow(a)?' '+esc(detNow(a)):''}</b>`} · ${esc(colorTxt(a))} · ${esc(ieTxt(a))}${p&&progEstado(a).k==='pend'?` · <em>ya programada → ${esc(p.a)}</em>`:''}</span></button>`; }).join('')}</div>
-  <button class="big" data-a="programar" ${sel.length&&G.a?'':'disabled'}>${G.a?`Programar ${sel.length} vacas → ${esc(G.a)}`:'Elija el lote de destino'}</button>`;
+    return `<button class="res chk ${on?'':'off'}" data-gx="${esc(a.id)}"><i class="ck">${on?'✓':''}</i><b>${esc(a.id)}</b><span>${lev?`<b class="gd">${pesoUlt(a)?num(pesoUlt(a))+' kg':'sin peso'}</b> ${eaNow(a)}${fPesoUlt(a)?' · '+fmtD(fPesoUlt(a)):''}`:estadoNow(a)==='Preñada'?`<b class="gd">Preñada ${gestNow(a)} d</b>`:`<b class="vd">Vacía${detNow(a)?' '+esc(detNow(a)):''}</b>`} · ${esc(colorTxt(a))} · ${esc(ieTxt(a))}${p&&progEstado(a).k==='pend'?` · <em>ya programada → ${esc(p.a)}</em>`:''}</span></button>`; }).join('')}</div>
+  <button class="big" data-a="programar" ${sel.length&&G.a?'':'disabled'}>${G.a?`Programar ${sel.length} ${qn} → ${esc(G.a)}`:'Elija el lote de destino'}</button>`;
 }
 function viewProgramar(){
   const opt=(v,t,c)=>`<option value="${esc(v)}" ${c===v?'selected':''}>${esc(t)}</option>`;
@@ -1095,7 +1111,26 @@ function viewProgramar(){
   const dest=meta.lotes.filter(l=>l!==G.de);
   const pr=Object.entries(meta.prog||{}).map(([id,p])=>({id,p,a:animals.get(id)})).filter(x=>x.a).sort((x,y)=>x.p.a.localeCompare(y.p.a,'es')||y.p.gest-x.p.gest);
   const nPend=pr.filter(x=>progEstado(x.a).k==='pend').length;
-  return `<div class="card progf"><h3>Programar movimientos</h3>
+  const tipoSeg=`<div class="seg"><button data-gtipo="vacas" class="${G.tipo!=='levante'?'on':''}">Vacas (al palpar)</button><button data-gtipo="levante" class="${G.tipo==='levante'?'on':''}">Levante (al pesar)</button></div>`;
+  const tabla=`<h3 style="margin-top:calc(8px*var(--k))">Movimientos programados${pr.length?` · ${nPend} pendientes de ${pr.length}`:''}</h3>
+  ${pr.length?`<table class="mtab"><thead><tr><th>Animal</th><th>Origen → destino</th><th class="n">Dato</th><th>Estado</th><th></th></tr></thead><tbody>
+  ${pr.map(({id,p,a})=>{const e=progEstado(a); return `<tr><td><b>${esc(id)}</b></td><td>${esc(p.de)} → <b>${esc(p.a)}</b><small>${fmtTs(p.ts)}</small></td><td class="n">${p.tipo==='peso'?num(p.peso)+' kg':p.gest?p.gest+' d':'Vacía'}</td><td><span class="tag ${e.k==='pend'?'a':e.k==='ok'?'g':''}">${esc(e.t)}</span></td><td>${e.k==='pend'?`<button class="x" data-pcan="${esc(id)}" aria-label="Quitar">✕</button>`:''}</td></tr>`;}).join('')}
+  </tbody></table>${nPend?`<button class="big sec" data-a="progCancel">Quitar los ${nPend} pendientes</button>`:''}`:'<p class="hint">Aún no hay movimientos programados.</p>'}`;
+  if(G.tipo==='levante'){
+    const cL={}, cats={}; for(const id of order){ const a=animals.get(id); if(!esLevante(a)) continue; cL[loteNow(a)]=(cL[loteNow(a)]||0)+1; if(loteNow(a)===G.de) cats[eaNow(a)]=(cats[eaNow(a)]||0)+1; }
+    const lotesL=Object.keys(cL).sort((x,y)=>x.localeCompare(y,'es'));
+    return `${tipoSeg}<div class="card progf"><h3>Programar movimientos de levante</h3>
+    <p class="hint" style="text-align:left;margin:0">Filtre los animales de levante de un lote por su último peso. Cuando pasen por Pesar les aparecerá la alerta con el lote destino ya seleccionado; el movimiento solo se guarda al guardar el pesaje.</p>
+    <div class="field"><label>Lote a programar</label><select data-g="de">${opt('','Elija un lote',G.de)+lotesL.map(l=>opt(l,`${l} (${cL[l]} de levante)`,G.de)).join('')}</select></div>
+    ${G.de&&Object.keys(cats).length>1?`<div class="chips"><button class="opt ${G.cat?'':'on'}" data-gcat="">Todos</button>${Object.entries(cats).map(([c,n])=>`<button class="opt ${G.cat===c?'on':''}" data-gcat="${esc(c)}">${esc(c)} ${esc(EA_TXT[c]||'')} (${n})</button>`).join('')}</div>`:''}
+    <div class="gr2"><div class="field"><label>Peso desde (kg)</label><input data-g="pmin" inputmode="numeric" value="${esc(G.pmin)}" placeholder="Ej. 280"></div>
+    <div class="field"><label>Hasta (kg, opcional)</label><input data-g="pmax" inputmode="numeric" value="${esc(G.pmax)}" placeholder="Sin límite"></div></div>
+    <div class="field"><label>Mover al lote</label><select data-g="a">${opt('','Elija el lote destino',G.a)+dest.map(l=>opt(l,l,G.a)).join('')}<option value="__otro">Otro lote…</option></select></div>
+    <p class="hint" style="text-align:left;margin:0">El peso es el último registrado: el de esta jornada si ya se pesó, o el del Excel de SG con su fecha.</p>
+    </div>
+    <div id="progList" class="progl">${progListHTML()}</div>${tabla}`;
+  }
+  return `${tipoSeg}<div class="card progf"><h3>Programar movimientos</h3>
   <p class="hint" style="text-align:left;margin:0">Filtre las vacas de un lote: preñadas por días de gestación, o vacías (por ejemplo, las que van para descarte). Cuando pasen por Palpar les aparecerá la alerta con el lote destino ya seleccionado; el movimiento solo se guarda al guardar la palpación.</p>
   <div class="field"><label>Lote a programar</label><select data-g="de">${opt('','Elija un lote',G.de)+lotes.map(l=>opt(l,`${l} (${cP[l]||0} preñadas · ${cV[l]||0} vacías)`,G.de)).join('')}</select></div>
   <div class="seg c3e">${[['Preñada','Preñadas'],['Vacía','Vacías'],['','Todas']].map(([v,t])=>`<button data-gest="${v}" class="${G.est===v?'on':''}">${t}</button>`).join('')}</div>
@@ -1104,20 +1139,17 @@ function viewProgramar(){
   ${G.est!=='Preñada'&&G.de&&Object.keys(dets).length?`<div class="field"><label>Vacías: resultado de la última palpación</label><div class="chips"><button class="opt ${G.det?'':'on'}" data-gdet="">Todas</button>${Object.entries(dets).sort((a,b)=>b[1]-a[1]).map(([d,n])=>`<button class="opt ${G.det===d?'on':''}" data-gdet="${esc(d)}">${esc(d)} (${n})</button>`).join('')}</div></div>`:''}
   <div class="field"><label>Mover al lote</label><select data-g="a">${opt('','Elija el lote destino',G.a)+dest.map(l=>opt(l,l,G.a)).join('')}<option value="__otro">Otro lote…</option></select></div>
   </div>
-  <div id="progList" class="progl">${progListHTML()}</div>
-  <h3 style="margin-top:calc(8px*var(--k))">Movimientos programados${pr.length?` · ${nPend} pendientes de ${pr.length}`:''}</h3>
-  ${pr.length?`<table class="mtab"><thead><tr><th>Vaca</th><th>Origen → destino</th><th class="n">Gest.</th><th>Estado</th><th></th></tr></thead><tbody>
-  ${pr.map(({id,p,a})=>{const e=progEstado(a); return `<tr><td><b>${esc(id)}</b></td><td>${esc(p.de)} → <b>${esc(p.a)}</b><small>${fmtTs(p.ts)}</small></td><td class="n">${p.gest?p.gest:'Vacía'}</td><td><span class="tag ${e.k==='pend'?'a':e.k==='ok'?'g':''}">${esc(e.t)}</span></td><td>${e.k==='pend'?`<button class="x" data-pcan="${esc(id)}" aria-label="Quitar">✕</button>`:''}</td></tr>`;}).join('')}
-  </tbody></table>${nPend?`<button class="big sec" data-a="progCancel">Quitar los ${nPend} pendientes</button>`:''}`:'<p class="hint">Aún no hay movimientos programados.</p>'}`;
+  <div id="progList" class="progl">${progListHTML()}</div>${tabla}`;
 }
 async function programar(){
   const sel=candidatos().filter(a=>!G.excl[a.id]); if(!sel.length||!G.a) return;
   const ya=sel.filter(a=>progPend(a)&&meta.prog[a.id].a!==G.a).length;
-  if(!await confirmBox('Programar movimiento',`${sel.length} vacas de ${G.de} pasarán a ${G.a} cuando se palpen.${ya?` ${ya} ya tenían otro destino programado y se cambiará.`:''}`,'Programar')) return;
+  const lev=G.tipo==='levante';
+  if(!await confirmBox('Programar movimiento',`${sel.length} ${lev?'animales':'vacas'} de ${G.de} pasarán a ${G.a} cuando se ${lev?'pesen':'palpen'}.${ya?` ${ya} ya tenían otro destino programado y se cambiará.`:''}`,'Programar')) return;
   meta.prog=meta.prog||{}; const ts=stamp();
-  for(const a of sel) meta.prog[a.id]={a:G.a,de:G.de,gest:gestNow(a),ts};
+  for(const a of sel) meta.prog[a.id]=lev?{a:G.a,de:G.de,tipo:'peso',peso:pesoUlt(a),ts}:{a:G.a,de:G.de,gest:gestNow(a),ts};
   meta.cambios=(meta.cambios||0)+1; await saveMeta();
-  G.excl={}; render(); toast(`Programadas ${sel.length} vacas → ${G.a}`); recordatorio();
+  G.excl={}; render(); toast(`Programados ${sel.length} ${lev?'animales':'vacas'} → ${G.a}`); recordatorio();
 }
 async function quitarProg(ids){
   for(const id of ids) delete meta.prog[id];
@@ -1213,8 +1245,8 @@ function construirExcel(){
   hoja(wb,'Movimientos',['Número','Lote anterior','Lote nuevo','Motivo','Fecha','Hora'],M);
   const CL=conteoLotes(), RM=movResumen().map(r=>[r.de,r.a,r.mot.Movimiento||0,r.mot.Programado||0,r.mot.Entore||0,r.mot.Destete||0,r.n,CL.ini[r.de]||0,CL.hoy[r.de]||0]);
   if(RM.length) RM.push(['TOTAL','',...[2,3,4,5,6].map(c=>RM.reduce((s,r)=>s+r[c],0)),'','']);
-  const PG=Object.entries(meta.prog||{}).filter(([id])=>animals.has(id)).map(([id,p])=>{const a=animals.get(id);return [id,ieTxt(a),p.de,p.gest,p.a,fecha(p.ts),progEstado(a).t,loteNow(a)];});
-  hoja(wb,'Mov. programados',['Número','I.E.','Lote origen','Gest. al programar','Lote programado','Programado el','Estado','Lote actual'],PG);
+  const PG=Object.entries(meta.prog||{}).filter(([id])=>animals.has(id)).map(([id,p])=>{const a=animals.get(id);return [id,ieTxt(a),p.de,p.tipo==='peso'?`${p.peso} kg`:p.gest?`${p.gest} d gest.`:'Vacía',p.a,fecha(p.ts),progEstado(a).t,loteNow(a)];});
+  hoja(wb,'Mov. programados',['Número','I.E.','Lote origen','Dato al programar','Lote programado','Programado el','Estado','Lote actual'],PG);
   for(const [modo,nom] of [['inicial','Inv. lote inicial'],['actual','Inv. lote actual']]){
     const {t,cols,lotes}=tablaLotes(modo);
     const rows=lotes.map(l=>{ const v=cols.map(c=>t[l][c]||0); return [l,...v,v.reduce((a,b)=>a+b,0)]; });
@@ -1416,6 +1448,8 @@ document.addEventListener('click',async e=>{
   if(d.vsx!==undefined){ V.sexo=d.vsx; return abrirInforme(); }
   if(d.ilist) return verListaInf(d.ilist);
   if(d.gest!==undefined){ G.est=d.gest; G.excl={}; if(G.est==='Preñada') G.det=''; return renderMain(); }
+  if(d.gtipo){ G.tipo=d.gtipo; G.de=''; G.a=''; G.excl={}; return renderMain(); }
+  if(d.gcat!==undefined){ G.cat=d.gcat; G.excl={}; return renderMain(); }
   if(d.gdet!==undefined){ G.det=d.gdet; G.excl={}; return renderMain(); }
   if(d.pd) return verPendDest(d.pd);
   if(d.gx){ G.excl[d.gx]=!G.excl[d.gx]; $('#progList').innerHTML=progListHTML(); return; }
@@ -1474,7 +1508,7 @@ document.addEventListener('change',e=>{
   const el=e.target;
   if(el.dataset.g&&el.tagName==='SELECT'){
     if(el.value==='__otro'){ const n=(prompt('Nombre del lote nuevo')||'').trim().toUpperCase(); if(n){ if(!meta.lotes.includes(n)){ meta.lotes.push(n); meta.lotes.sort((a,b)=>a.localeCompare(b,'es')); saveMeta(); } G.a=n; } return renderMain(); }
-    G[el.dataset.g]=el.value; if(el.dataset.g==='de'){ G.excl={}; if(G.a===G.de) G.a=''; } return renderMain();
+    G[el.dataset.g]=el.value; if(el.dataset.g==='de'){ G.excl={}; G.cat=''; if(G.a===G.de) G.a=''; } return renderMain();
   }
   if(el.dataset.p){ P[el.dataset.p]=el.value; if(progOpen) abrirProg(); return renderMain(); }
   if(el.dataset.l&&el.dataset.l!=='q'){ L[el.dataset.l]=el.value; return renderMain(); }
