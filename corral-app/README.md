@@ -73,3 +73,6 @@ App instalable (PWA) para registrar datos en corral sin internet. Los datos vive
 
 ## Versión 6.3.0
 - Huérfanos: animales de levante (HL, ML u otros que no son crías) que se pesan y se mueven a un lote de venta entran en el resumen de venta y en el PDF del informe de destete, con su peso y edad del pesaje, marcados "(huérfano)" y con el precio de hembra, macho o torete.
+
+## Versión 6.4.0
+- PDF de destete: columna Nombre (propietario, de la columna Nombre de SG; si la cría no tiene, el de la madre). En venta, las filas a nombre de un propietario se resaltan y llevan la columna "Utilidad 50%", con total por grupo, en el resumen y una tabla de utilidades por propietario. En hembras que quedan en finca, las filas a nombre de alguien van subrayadas.

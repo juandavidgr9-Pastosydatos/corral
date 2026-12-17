@@ -1,6 +1,6 @@
 'use strict';
 /* Corral - recolector de datos. Todo vive en el celular (IndexedDB). */
-const VERSION = '6.3.0';
+const VERSION = '6.4.0';
 const BACKUP_SHEET = '_respaldo';
 const CFG = {
   hlMin: 80, hlMax: 350, mlMin: 80, mlMax: 500, entoreMin: 295, destMin: 80, destMax: 190,
@@ -422,9 +422,13 @@ function esTorete(c){
 const tipoVenta = c => (c.sexo==='H'?'Hembra':esTorete(c)?'Torete':'Macho')+(esHuerfano(c)?' (huérfano)':'');
 const gruposVenta = l => [['Hembras',l.filter(c=>c.sexo==='H')],['Machos',l.filter(c=>c.sexo!=='H'&&!esTorete(c))],['Toretes',l.filter(esTorete)]].filter(([,x])=>x.length);
 const precioDe = c => Number(c.sexo==='H'?V.pH:esTorete(c)?V.pT:V.pM)||0;
+/* Propietario (columna "Nombre" de SG): animales a utilidades. Si la cría no tiene, se toma el de la madre */
+function propietario(c){ if(c.nombre) return c.nombre; const m=madreV(c)&&animals.get(madreV(c)); return m&&m.nombre||''; }
+const UTIL = 0.5;
+const utilDe = c => propietario(c) ? precioDe(c)*UTIL : 0;
 function ventaCalc(l){
   const cp=l.filter(c=>pesoV(c)>0), kg=cp.reduce((s,c)=>s+pesoV(c),0), pr=l.reduce((s,c)=>s+precioDe(c),0), prP=cp.reduce((s,c)=>s+precioDe(c),0);
-  return {n:l.length, nP:cp.length, kg, prom:cp.length?kg/cp.length:null, edad:l.length?l.reduce((s,c)=>s+edadDest(c),0)/l.length:null, precio:pr, pkg:kg&&prP?prP/kg:null};
+  return {n:l.length, nP:cp.length, kg, util:l.reduce((s,c)=>s+utilDe(c),0), nProp:l.filter(propietario).length, prom:cp.length?kg/cp.length:null, edad:l.length?l.reduce((s,c)=>s+edadDest(c),0)/l.length:null, precio:pr, pkg:kg&&prP?prP/kg:null};
 }
 const pesos$ = v => '$' + Math.round(v).toLocaleString('es-CO');
 function ventaResumenHTML(){
@@ -432,7 +436,7 @@ function ventaResumenHTML(){
   const g=gruposVenta(l); if(g.length>1) g.push(['Total',l]);
   return `<table class="mtab rep"><thead><tr><th></th><th class="n">N</th><th class="n">Peso prom.</th><th class="n">Kg total</th><th class="n">Precio total</th><th class="n">$/kg</th></tr></thead><tbody>
   ${g.map(([t,x])=>{const c=ventaCalc(x);return `<tr class="${t==='Total'?'tot':''}"><td><b>${t}</b></td><td class="n">${c.n}${c.nP<c.n?`<small>${c.n-c.nP} sin peso</small>`:''}</td><td class="n">${c.prom!=null?num(c.prom,1):'—'}</td><td class="n">${num(c.kg,0)}</td><td class="n">${c.precio?pesos$(c.precio):'—'}</td><td class="n">${c.pkg?pesos$(c.pkg):'—'}</td></tr>`;}).join('')}
-  </tbody></table><p class="hint tlnote">$/kg = precio de los animales con peso ÷ sus kilos. Los animales sin peso no entran en promedios ni en $/kg.</p>`;
+  </tbody></table>${(()=>{ const c=ventaCalc(l); return c.nProp?`<div class="alert a">${c.nProp} animal${c.nProp>1?'es':''} a nombre de propietario (utilidades): ${[...new Set(l.filter(propietario).map(propietario))].map(esc).join(', ')}. Utilidad 50%: <b>${c.util?pesos$(c.util):'ingrese los precios'}</b>.</div>`:''; })()}<p class="hint tlnote">$/kg = precio de los animales con peso ÷ sus kilos. Los animales sin peso no entran en promedios ni en $/kg.</p>`;
 }
 async function cargarJsPDF(){
   if(window.jspdf&&window.jspdf.jsPDF.API.autoTable) return;
@@ -449,41 +453,65 @@ async function pdfVenta(){
   doc.setFont('helvetica','normal'); doc.setFontSize(10.5); doc.text(`${meta.finca} · ${fmtD(today())} · ${filtro}`,14,25);
   let y=31;
   const grupos=gruposVenta(l);
-  const fila=(c,i)=>[i+1,c.id,tipoVenta(c),num(edadDest(c),1),madreV(c)||'—',pesoV(c)?num(pesoV(c),1):'—',precioDe(c)?pesos$(precioDe(c)):'—',precioDe(c)&&pesoV(c)?pesos$(precioDe(c)/pesoV(c)):'—'];
+  const hayProp=l.some(propietario);
+  const fila=(c,i)=>{ const r=[i+1,c.id,tipoVenta(c),num(edadDest(c),1),madreV(c)||'—',pesoV(c)?num(pesoV(c),1):'—',precioDe(c)?pesos$(precioDe(c)):'—',precioDe(c)&&pesoV(c)?pesos$(precioDe(c)/pesoV(c)):'—'];
+    if(hayProp){ r.splice(2,0,propietario(c)||''); r.push(propietario(c)?(precioDe(c)?pesos$(utilDe(c)):'50%'):''); } return r; };
+  const HEAD=hayProp?['#','Número','Nombre','Sexo','Edad (m)','Madre','Peso (kg)','Precio','$/kg','Utilidad 50%']:['#','Número','Sexo','Edad (m)','Madre','Peso (kg)','Precio','$/kg'];
+  const NUMC=hayProp?[0,4,6,7,8,9]:[0,3,5,6,7];
+  const AMB=[255,233,194];
   for(const [t,x] of grupos){
     const c=ventaCalc(x.sort((a,b)=>a.id.localeCompare(b.id,'es',{numeric:true})));
     doc.setFont('helvetica','bold'); doc.setFontSize(12.5); doc.text(`${t} (${c.n})`,14,y); y+=2;
-    doc.autoTable({startY:y,head:[['#','Número','Sexo','Edad (m)','Madre','Peso (kg)','Precio','$/kg']],body:x.map(fila),
-      foot:[['','Promedio / total','',c.edad!=null?num(c.edad,1):'','',`${c.prom!=null?num(c.prom,1):'—'} prom. · ${num(c.kg,0)} total`,c.precio?pesos$(c.precio):'—',c.pkg?pesos$(c.pkg):'—']],
-      theme:'grid',styles:{fontSize:9,cellPadding:1.6},headStyles:{fillColor:[23,71,45]},footStyles:{fillColor:[221,239,224],textColor:[23,35,27],fontStyle:'bold'},
-      columnStyles:{0:{halign:'right',cellWidth:9},3:{halign:'right'},5:{halign:'right'},6:{halign:'right'},7:{halign:'right'}},margin:{left:14,right:14},showFoot:'lastPage',
-      didParseCell:d=>{ if(d.section!=='body'&&[0,3,5,6,7].includes(d.column.index)) d.cell.styles.halign='right'; }});
+    const foot=['','Promedio / total','',c.edad!=null?num(c.edad,1):'','',`${c.prom!=null?num(c.prom,1):'—'} prom. · ${num(c.kg,0)} total`,c.precio?pesos$(c.precio):'—',c.pkg?pesos$(c.pkg):'—'];
+    if(hayProp){ foot.splice(2,0,''); foot.push(c.util?pesos$(c.util):''); }
+    doc.autoTable({startY:y,head:[HEAD],body:x.map(fila),foot:[foot],
+      theme:'grid',styles:{fontSize:hayProp?8:9,cellPadding:1.5},headStyles:{fillColor:[23,71,45]},footStyles:{fillColor:[221,239,224],textColor:[23,35,27],fontStyle:'bold'},
+      columnStyles:Object.fromEntries(NUMC.map(k=>[k,k===0?{halign:'right',cellWidth:8}:{halign:'right'}])),margin:{left:14,right:14},showFoot:'lastPage',
+      didParseCell:d=>{ if(d.section!=='body'&&NUMC.includes(d.column.index)) d.cell.styles.halign='right';
+        if(d.section==='body'&&propietario(x[d.row.index])){ d.cell.styles.fillColor=AMB; if(d.column.index===2||d.column.index===9) d.cell.styles.fontStyle='bold'; } }});
     y=doc.lastAutoTable.finalY+9;
   }
   if(grupos.length>1){
     const c=ventaCalc(l); if(y>240){ doc.addPage(); y=20; }
     doc.setFont('helvetica','bold'); doc.setFontSize(12.5); doc.text('Resumen',14,y); y+=2;
-    doc.autoTable({startY:y,head:[['','Animales','Peso prom. (kg)','Kg total','Precio total','$/kg']],
-      body:[...grupos.map(([t,x])=>{const k=ventaCalc(x);return [t,k.n,k.prom!=null?num(k.prom,1):'—',num(k.kg,0),k.precio?pesos$(k.precio):'—',k.pkg?pesos$(k.pkg):'—'];}),['Total',c.n,c.prom!=null?num(c.prom,1):'—',num(c.kg,0),c.precio?pesos$(c.precio):'—',c.pkg?pesos$(c.pkg):'—']],
-      theme:'grid',styles:{fontSize:10,cellPadding:2},headStyles:{fillColor:[23,71,45]},columnStyles:{1:{halign:'right'},2:{halign:'right'},3:{halign:'right'},4:{halign:'right'},5:{halign:'right'}},margin:{left:14,right:14},
-      didParseCell:d=>{ if(d.section==='body'&&d.row.index===grupos.length){ d.cell.styles.fontStyle='bold'; d.cell.styles.fillColor=[221,239,224]; } }});
+    const ex=k=>hayProp?[k.util?pesos$(k.util):'—']:[];
+    doc.autoTable({startY:y,head:[['','Animales','Peso prom. (kg)','Kg total','Precio total','$/kg',...(hayProp?['Utilidad 50%']:[])]],
+      body:[...grupos.map(([t,x])=>{const k=ventaCalc(x);return [t,k.n,k.prom!=null?num(k.prom,1):'—',num(k.kg,0),k.precio?pesos$(k.precio):'—',k.pkg?pesos$(k.pkg):'—',...ex(k)];}),['Total',c.n,c.prom!=null?num(c.prom,1):'—',num(c.kg,0),c.precio?pesos$(c.precio):'—',c.pkg?pesos$(c.pkg):'—',...ex(c)]],
+      theme:'grid',styles:{fontSize:10,cellPadding:2},headStyles:{fillColor:[23,71,45]},columnStyles:{1:{halign:'right'},2:{halign:'right'},3:{halign:'right'},4:{halign:'right'},5:{halign:'right'},6:{halign:'right'}},margin:{left:14,right:14},
+      didParseCell:d=>{ if(d.section==='head'&&d.column.index>0) d.cell.styles.halign='right'; if(d.section==='body'&&d.row.index===grupos.length){ d.cell.styles.fontStyle='bold'; d.cell.styles.fillColor=[221,239,224]; } }});
+    y=doc.lastAutoTable.finalY+8;
+  }
+  if(hayProp){
+    const P={}; for(const c of l.filter(propietario)){ const p=propietario(c); (P[p]=P[p]||{n:0,v:0,u:0}); P[p].n++; P[p].v+=precioDe(c); P[p].u+=utilDe(c); }
+    if(y>235){ doc.addPage(); y=20; }
+    doc.setFont('helvetica','bold'); doc.setFontSize(12.5); doc.setTextColor(0); doc.text('Utilidades por propietario',14,y); y+=2;
+    const tot=Object.values(P).reduce((s,p)=>({n:s.n+p.n,v:s.v+p.v,u:s.u+p.u}),{n:0,v:0,u:0});
+    doc.autoTable({startY:y,head:[['Propietario (Nombre)','Animales','Valor venta','Utilidad 50%']],
+      body:[...Object.entries(P).sort((a,b)=>a[0].localeCompare(b[0],'es')).map(([p,k])=>[p,k.n,k.v?pesos$(k.v):'—',k.u?pesos$(k.u):'—']),['Total',tot.n,tot.v?pesos$(tot.v):'—',tot.u?pesos$(tot.u):'—']],
+      theme:'grid',styles:{fontSize:10,cellPadding:2},headStyles:{fillColor:[138,75,0]},columnStyles:{1:{halign:'right'},2:{halign:'right'},3:{halign:'right'}},margin:{left:14,right:14},
+      didParseCell:d=>{ if(d.section==='head'&&d.column.index>0) d.cell.styles.halign='right'; if(d.section==='body'){ d.cell.styles.fillColor=d.row.index===Object.keys(P).length?[221,239,224]:AMB; if(d.row.index===Object.keys(P).length) d.cell.styles.fontStyle='bold'; } }});
     y=doc.lastAutoTable.finalY+8;
   }
   doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(90);
   const sinP=l.filter(c=>!(pesoV(c)>0)).length;
-  if(l.length) doc.text(doc.splitTextToSize(`Precio por animal: ${V.pH?'hembra '+pesos$(V.pH):''}${V.pH&&V.pM?' · ':''}${V.pM?'macho '+pesos$(V.pM):''}${V.pT?' · torete '+pesos$(V.pT):''}${!V.pH&&!V.pM&&!V.pT?'no ingresado':''}. Toretes: machos con "torete" en la observación. $/kg = precio de los animales con peso ÷ sus kilos.${sinP?` ${sinP} animales sin peso al destete no entran en promedios ni en $/kg.`:''} Edad en meses al momento del destete${l.some(esHuerfano)?'; huérfanos: peso y edad del pesaje':''}. Generado con Corral ${VERSION}.`,W-28),14,Math.min(y,270));
+  if(l.length) doc.text(doc.splitTextToSize(`Precio por animal: ${V.pH?'hembra '+pesos$(V.pH):''}${V.pH&&V.pM?' · ':''}${V.pM?'macho '+pesos$(V.pM):''}${V.pT?' · torete '+pesos$(V.pT):''}${!V.pH&&!V.pM&&!V.pT?'no ingresado':''}. Toretes: machos con "torete" en la observación.${hayProp?' Filas resaltadas: animales a nombre de un propietario (columna Nombre de SG; si la cría no tiene, el de la madre); utilidad = 50% del precio.':''} $/kg = precio de los animales con peso ÷ sus kilos.${sinP?` ${sinP} animales sin peso al destete no entran en promedios ni en $/kg.`:''} Edad en meses al momento del destete${l.some(esHuerfano)?'; huérfanos: peso y edad del pesaje':''}. Generado con Corral ${VERSION}.`,W-28),14,Math.min(y,270));
   if(hf.length){
     const x=hf.sort((a,b)=>a.id.localeCompare(b.id,'es',{numeric:true})), cp=x.filter(c=>c.w.dest.peso>0), kg=cp.reduce((s,c)=>s+c.w.dest.peso,0);
     const ed=x.reduce((s,c)=>s+edadDest(c),0)/x.length;
     if(l.length){ doc.addPage(); y=20; }
     doc.setFont('helvetica','bold'); doc.setFontSize(12.5); doc.setTextColor(0); doc.text(`Hembras que quedan en finca (${x.length})`,14,y); y+=2;
-    doc.autoTable({startY:y,head:[['#','Número','Número nuevo','Edad (m)','Madre','Peso (kg)']],
-      body:x.map((c,i)=>[i+1,c.id,c.w.dest.nuevo||'—',num(edadDest(c),1),c.w.dest.madre||'—',c.w.dest.peso?num(c.w.dest.peso,1):'—']),
-      foot:[['','Promedio / total','',num(ed,1),'',`${cp.length?num(kg/cp.length,1):'—'} prom. · ${num(kg,0)} total`]],
+    doc.autoTable({startY:y,head:[['#','Número','Nombre','Número nuevo','Edad (m)','Madre','Peso (kg)']],
+      body:x.map((c,i)=>[i+1,c.id,propietario(c)||'',c.w.dest.nuevo||'—',num(edadDest(c),1),c.w.dest.madre||'—',c.w.dest.peso?num(c.w.dest.peso,1):'—']),
+      foot:[['','Promedio / total','','',num(ed,1),'',`${cp.length?num(kg/cp.length,1):'—'} prom. · ${num(kg,0)} total`]],
       theme:'grid',styles:{fontSize:9,cellPadding:1.6},headStyles:{fillColor:[44,122,75]},footStyles:{fillColor:[221,239,224],textColor:[23,35,27],fontStyle:'bold'},
-      columnStyles:{0:{halign:'right',cellWidth:9},3:{halign:'right'},5:{halign:'right'}},margin:{left:14,right:14},showFoot:'lastPage',
-      didParseCell:d=>{ if(d.section!=='body'&&[0,3,5].includes(d.column.index)) d.cell.styles.halign='right'; }});
+      columnStyles:{0:{halign:'right',cellWidth:9},4:{halign:'right'},6:{halign:'right'}},margin:{left:14,right:14},showFoot:'lastPage',
+      didParseCell:d=>{ if(d.section!=='body'&&[0,4,6].includes(d.column.index)) d.cell.styles.halign='right'; if(d.section==='body'&&propietario(x[d.row.index])) d.cell.styles.fontStyle='bold'; },
+      didDrawCell:d=>{ if(d.section!=='body'||!propietario(x[d.row.index])) return; const t=d.cell.text.join(' '); if(!t) return;
+        const w=doc.getTextWidth(t), p=d.cell.padding('left'), yy=d.cell.y+d.cell.height-1.3, x0=d.cell.styles.halign==='right'?d.cell.x+d.cell.width-p-w:d.cell.x+p;
+        doc.setDrawColor(138,75,0); doc.setLineWidth(0.35); doc.line(x0,yy,x0+w,yy); }});
     y=doc.lastAutoTable.finalY+8;
+    const np=x.filter(propietario).length;
+    if(np){ doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(138,75,0); doc.text(`Subrayada${np>1?'s':''}: ${np} hembra${np>1?'s':''} a nombre de un propietario (${[...new Set(x.filter(propietario).map(propietario))].join(', ')}). Negociar la compra con el propietario.`,14,Math.min(y,270)); y+=5; }
     if(x.length-cp.length){ doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(90); doc.text(`${x.length-cp.length} hembras sin peso al destete no entran en el promedio.`,14,Math.min(y,270)); y+=6; }
   }
   if(!l.length){ doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(90); doc.text(`Edad en meses al momento del destete. Generado con Corral ${VERSION}.`,14,Math.min(y,270)); }
