@@ -1,6 +1,6 @@
 'use strict';
 /* Corral - recolector de datos. Todo vive en el celular (IndexedDB). */
-const VERSION = '6.5.0';
+const VERSION = '6.6.0';
 const BACKUP_SHEET = '_respaldo';
 const CFG = {
   hlMin: 80, hlMax: 350, mlMin: 80, mlMax: 500, entoreMin: 295, destMin: 80, destMax: 190,
@@ -1065,7 +1065,7 @@ function viewMov(){
 /* ---- programar movimientos por días de gestación ----
    Se guardan en meta.prog = {número: {a: lote destino, de: lote origen, gest: días al programar, ts}}.
    En Palpar la vaca muestra la alerta y trae el movimiento preseleccionado; solo se mueve al guardar. */
-let G = {tipo:'vacas', de:'', min:'', max:'', pmin:'', pmax:'', cat:'', a:'', est:'Preñada', det:'', excl:{}};
+let G = {conInv:false, tipo:'vacas', de:'', min:'', max:'', pmin:'', pmax:'', cat:'', a:'', est:'Preñada', det:'', excl:{}};
 function progEstado(a){
   const p=meta.prog&&meta.prog[a.id]; if(!p) return null;
   if(loteNow(a)===p.a) return {k:'ok',t:'movida'};
@@ -1079,7 +1079,7 @@ const fPesoUlt = a => a.w.peso ? a.w.peso.ts.slice(0,10) : a.fupeso;
 const esLevante = a => PESABLES.includes(eaNow(a)) && !a.w.entore;
 function candLevante(){
   const mn=parseFloat(G.pmin), mx=parseFloat(G.pmax);
-  return order.map(i=>animals.get(i)).filter(a=>loteNow(a)===G.de&&esLevante(a)&&(!G.cat||eaNow(a)===G.cat)&&
+  return order.map(i=>animals.get(i)).filter(a=>loteNow(a)===G.de&&esLevante(a)&&(G.conInv||!a.w.inv)&&(!G.cat||eaNow(a)===G.cat)&&
     (!Number.isFinite(mn)||pesoUlt(a)>=mn)&&(!Number.isFinite(mx)||pesoUlt(a)<=mx)).sort((x,y)=>pesoUlt(y)-pesoUlt(x));
 }
 function candidatos(){
@@ -1087,7 +1087,7 @@ function candidatos(){
   if(G.tipo==='levante') return candLevante();
   const mn=parseInt(G.min,10), mx=parseInt(G.max,10);
   return order.map(i=>animals.get(i)).filter(a=>{
-    if(loteNow(a)!==G.de||!puedePalpar(a)) return false;
+    if(loteNow(a)!==G.de||!puedePalpar(a)||(!G.conInv&&a.w.inv)) return false;
     const e=estadoNow(a);
     if(e==='Preñada') return G.est!=='Vacía'&&(!Number.isFinite(mn)||gestNow(a)>=mn)&&(!Number.isFinite(mx)||gestNow(a)<=mx);
     return G.est!=='Preñada'&&(!G.det||(detNow(a)||'Sin dato')===G.det);
@@ -1097,8 +1097,10 @@ function progListHTML(){
   if(!G.de) return '<p class="hint">Elija el lote que va a programar.</p>';
   const c=candidatos(), sel=c.filter(a=>!G.excl[a.id]);
   const lev=G.tipo==='levante', qn=lev?'animales':'vacas';
-  if(!c.length) return `<p class="hint">Ningún animal de ese lote cumple el filtro.</p>`;
-  return `<p class="hint">${c.length} ${qn} cumplen el filtro · ${sel.length} seleccionadas. Toque una para quitarla o volver a incluirla.</p>
+  const nInv=order.reduce((n,i)=>{ const a=animals.get(i); return n+(loteNow(a)===G.de&&a.w.inv&&(lev?esLevante(a):puedePalpar(a))?1:0); },0);
+  const invTxt=nInv?`<button class="switch ${G.conInv?'on':''}" data-a="progInv"><span>Incluir los ${nInv} ya inventariados de este lote</span><i></i></button>`:'';
+  if(!c.length) return `${invTxt}<p class="hint">Ningún animal de ese lote cumple el filtro${nInv&&!G.conInv?' (sin contar los ya inventariados)':''}.</p>`;
+  return `${invTxt}<p class="hint">${c.length} ${qn} cumplen el filtro${nInv&&!G.conInv?`, sin los ${nInv} ya inventariados`:''} · ${sel.length} seleccionadas. Toque una para quitarla o volver a incluirla.</p>
   <div class="plist">${c.map(a=>{ const p=meta.prog&&meta.prog[a.id], on=!G.excl[a.id];
     return `<button class="res chk ${on?'':'off'}" data-gx="${esc(a.id)}"><i class="ck">${on?'✓':''}</i><b>${esc(a.id)}</b><span>${lev?`<b class="gd">${pesoUlt(a)?num(pesoUlt(a))+' kg':'sin peso'}</b> ${eaNow(a)}${fPesoUlt(a)?' · '+fmtD(fPesoUlt(a)):''}`:estadoNow(a)==='Preñada'?`<b class="gd">Preñada ${gestNow(a)} d</b>`:`<b class="vd">Vacía${detNow(a)?' '+esc(detNow(a)):''}</b>`} · ${esc(colorTxt(a))} · ${esc(ieTxt(a))}${p&&progEstado(a).k==='pend'?` · <em>ya programada → ${esc(p.a)}</em>`:''}</span></button>`; }).join('')}</div>
   <button class="big" data-a="programar" ${sel.length&&G.a?'':'disabled'}>${G.a?`Programar ${sel.length} ${qn} → ${esc(G.a)}`:'Elija el lote de destino'}</button>`;
@@ -1470,6 +1472,7 @@ document.addEventListener('click',async e=>{
     case 'saveDest': return saveDest();
     case 'programar': return programar();
     case 'cambiarFecha': return cambiarFecha();
+    case 'progInv': G.conInv=!G.conInv; G.excl={}; $('#progList').innerHTML=progListHTML(); return;
     case 'progCancel': { const ids=Object.keys(meta.prog||{}).filter(id=>animals.has(id)&&progPend(animals.get(id)));
       if(await confirmBox('Quitar pendientes',`Se quitará la programación de ${ids.length} vacas que aún no se han palpado.`,'Quitar',true)) await quitarProg(ids); return; }
     case 'closeM': return closeModal();

@@ -79,3 +79,6 @@ App instalable (PWA) para registrar datos en corral sin internet. Los datos vive
 
 ## Versión 6.5.0
 - Programar movimientos: modo "Levante (al pesar)". Se filtran los HL y ML de un lote por su último peso (desde / hasta kg, y por categoría). Al pasar por Pesar sale "MOVER A ..." con el lote ya seleccionado; solo se mueve al guardar el pesaje y se puede cambiar o quitar.
+
+## Versión 6.6.0
+- Programar movimientos (vacas y levante): por defecto no se incluyen los animales ya inventariados (por ejemplo, los que llegaron al lote en esta jornada). Un interruptor permite incluirlos.
