@@ -1,11 +1,11 @@
 'use strict';
 /* Corral - recolector de datos. Todo vive en el celular (IndexedDB). */
-const VERSION = '6.6.0';
+const VERSION = '6.7.0';
 const BACKUP_SHEET = '_respaldo';
 const CFG = {
   hlMin: 80, hlMax: 350, mlMin: 80, mlMax: 500, entoreMin: 295, destMin: 80, destMax: 190,
   gmdMin: -200, gmdMax: 900, gestRevisar: 300, recordarCada: 25,
-  loteDestete: 'DESTETE', loteSecado: 'SECADO', loteVenta: 'VENTA', loteEntore: 'VACÍAS SARDINA'
+  loteDestete: 'DESTETE', loteSecado: 'SECADO', loteVenta: 'VENTA', loteEntore: 'ENTORE'
 };
 const OVARIOS = ['OE','FOD','FOI','CLD','CLI','QUISTE OD','QUISTE OI','ENDOMETRITIS','PIOMETRA','CELO','PP','RP','DESCARTE'];
 const DIAS = [28,30,35,40,45,50,55,60,65,70,75,80,85,90];
@@ -524,9 +524,23 @@ async function pdfVenta(){
 function renderNavLock(){ document.querySelectorAll('#nav button').forEach(b=>{ if(b.dataset.tab!=='file') b.style.opacity=.35; }); }
 
 const AYUDA={inv:'Número o chapeta del animal',palp:'Número o chapeta de la vaca',peso:'Número o chapeta del animal',dest:'Número de la vaca o de la cría'};
+/* ---- lote de trabajo (Inventario, Palpar, Pesar): avisa si el animal no es de ese lote ---- */
+const TRAB_TABS = ['inv','palp','peso'];
+const loteTrab = () => meta && meta.loteTrab || '';
+const fueraDeLote = a => { const L=loteTrab(); return !!L && TRAB_TABS.includes(tab) && a.lote!==L && loteNow(a)!==L; };
+function selLoteTrab(){
+  if(!TRAB_TABS.includes(tab)) return '';
+  const lotes=[...new Set(order.map(i=>animals.get(i).lote).filter(Boolean))].sort((x,y)=>x.localeCompare(y,'es'));
+  const L=loteTrab(), n=L?order.filter(i=>animals.get(i).lote===L).length:0;
+  return `<div class="ltrab ${L?'set':''}"><label for="lTrab">Lote que se trabaja</label><select id="lTrab" data-ltrab="1"><option value="">Sin lote (no avisar)</option>${lotes.map(l=>`<option ${l===L?'selected':''}>${esc(l)}</option>`).join('')}</select>${L?`<small>${n} animales en el Excel. Avisa si pasa uno de otro lote.</small>`:''}</div>`;
+}
+function alertaLote(a){
+  if(!fueraDeLote(a)) return '';
+  return `<div class="alert r big"><b>⚠ NO ES DEL LOTE ${esc(loteTrab())}</b><br>Este animal está en <b>${esc(loteNow(a))}</b>${a.lote!==loteNow(a)?` (en el Excel venía de ${esc(a.lote)})`:''}. Revise el número antes de guardar.</div>`;
+}
 function viewSearch(){
   const f=F[tab]; const mode=f.abc?'':'readonly inputmode="none"';
-  return `<div class="pane pl"><div class="searchbox"><input id="q" ${mode} autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="${AYUDA[tab]}" value="${esc(f.q||'')}"></div>
+  return `<div class="pane pl">${selLoteTrab()}<div class="searchbox"><input id="q" ${mode} autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="${AYUDA[tab]}" value="${esc(f.q||'')}"></div>
   <div class="keys">${[1,2,3,4,5,6,7,8,9].map(n=>`<button data-k="${n}">${n}</button>`).join('')}
     <button data-k="-">-</button><button data-k="0">0</button><button class="k2" data-k="del" aria-label="Borrar">⌫</button>
     <button class="k2" data-k="abc">${f.abc?'123':'ABC'}</button><button class="go" data-k="ok">Buscar</button></div></div>
@@ -636,7 +650,7 @@ function pintarResultados(){
   const {items,exact}=buscar(q);
   if(!items.length){ el.innerHTML=`<div class="alert a">El ${esc(q)} no está en el inventario. Anótelo en papel para verificarlo después.</div>`; return; }
   const many=exact>1?`<div class="alert b">Hay ${exact} coincidencias. Elija el animal correcto.</div>`:'';
-  el.innerHTML=many+items.slice(0,exact>1?7:4).map((a,i)=>`<button class="res ${i<exact?'first':''}" data-pick="${esc(a.id)}"><b>${esc(a.id)}</b><span>${esc(eaNow(a))} · ${esc(colorTxt(a))} · ${esc(ieTxt(a))} · ${esc(loteNow(a))}</span></button>`).join('');
+  el.innerHTML=many+items.slice(0,exact>1?7:4).map((a,i)=>`<button class="res ${i<exact?'first':''}" data-pick="${esc(a.id)}"><b>${esc(a.id)}</b><span>${esc(eaNow(a))} · ${esc(colorTxt(a))} · ${esc(ieTxt(a))} · ${fueraDeLote(a)?`<em class="otro">${esc(loteNow(a))} · otro lote</em>`:esc(loteNow(a))}</span></button>`).join('');
 }
 function pick(id){
   const a=animals.get(id); if(!a) return;
@@ -693,7 +707,7 @@ function head(a){
   if(a.w.inv) tags.push('<span class="tag g">Inventariado</span>');
   if(a.nombre) tags.push(`<span class="tag">${esc(a.nombre)}</span>`);
   if(a.w.mov) tags.push(`<span class="tag b">Movido a ${esc(a.w.mov.a)}</span>`);
-  return `<div class="chead"><div class="num">${esc(a.id)}</div><button class="close" data-a="clear">Otro animal</button></div><div class="tags">${tags.join('')}</div>`;
+  return `<div class="chead"><div class="num">${esc(a.id)}</div><button class="close" data-a="clear">Otro animal</button></div><div class="tags">${tags.join('')}</div>${alertaLote(a)}`;
 }
 const comentLine = a => a.coment ? ['Comentario',a.coment,true] : null;
 function comunes(a,f,opts={}){
@@ -1513,6 +1527,7 @@ document.addEventListener('change',e=>{
     if(el.value==='__otro'){ const n=(prompt('Nombre del lote nuevo')||'').trim().toUpperCase(); if(n){ if(!meta.lotes.includes(n)){ meta.lotes.push(n); meta.lotes.sort((a,b)=>a.localeCompare(b,'es')); saveMeta(); } G.a=n; } return renderMain(); }
     G[el.dataset.g]=el.value; if(el.dataset.g==='de'){ G.excl={}; G.cat=''; if(G.a===G.de) G.a=''; } return renderMain();
   }
+  if(el.dataset.ltrab){ meta.loteTrab=el.value; P.lote=el.value; saveMeta(); return renderMain(); }
   if(el.dataset.p){ P[el.dataset.p]=el.value; if(progOpen) abrirProg(); return renderMain(); }
   if(el.dataset.l&&el.dataset.l!=='q'){ L[el.dataset.l]=el.value; return renderMain(); }
   if(el.tagName==='SELECT'&&el.dataset.f){
@@ -1541,7 +1556,7 @@ window.addEventListener('beforeunload',e=>{ if(meta&&((meta.cambios||0)>0||sinGu
   }
   try{ db=await openDB(); await loadDB(); await cargarFotos(); if(meta&&meta.venta) Object.assign(V,meta.venta); }
   catch(e){ await alertBox('Error de almacenamiento','Este navegador no permite guardar datos. Salga del modo privado o use otro navegador.'); }
-  if(meta&&!meta.lotes.includes(CFG.loteSecado)){ meta.lotes.push(CFG.loteSecado); meta.lotes.sort((a,b)=>a.localeCompare(b,'es')); await saveMeta(); }
+  if(meta){ let ch=false; for(const l of [CFG.loteSecado,CFG.loteEntore]) if(!meta.lotes.includes(l)){ meta.lotes.push(l); ch=true; } if(ch){ meta.lotes.sort((a,b)=>a.localeCompare(b,'es')); await saveMeta(); } }
   if(meta) await pedirPersistencia();
   render();
   if(meta&&meta.cambios>0) toastBackup(meta.cambios);

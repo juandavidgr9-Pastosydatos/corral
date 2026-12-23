@@ -333,3 +333,13 @@ main.buscando .infbtn{display:none}
 /* v6.1 */
 .seg.c3e{grid-template-columns:1fr 1fr 1fr}
 .res.chk .vd{color:var(--amber)}
+
+/* v6.7: lote de trabajo */
+main .ltrab{order:-1}
+.ltrab{flex:none;display:grid;grid-template-columns:auto 1fr;align-items:center;gap:calc(4px*var(--k)) calc(8px*var(--k));background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:calc(6px*var(--k)) calc(10px*var(--k))}
+.ltrab.set{border:2px solid var(--blue);background:var(--bluebg)}
+.ltrab label{font-weight:800;font-size:calc(13.5px*var(--k));color:var(--muted)}
+.ltrab.set label{color:var(--blue)}
+.ltrab select{min-height:calc(42px*var(--k));border:1.5px solid var(--line);border-radius:calc(9px*var(--k));background:#fff;font-weight:700;font-size:calc(15px*var(--k));padding:0 calc(8px*var(--k));min-width:0;width:100%}
+.ltrab small{grid-column:1/-1;color:var(--blue);font-size:calc(12.5px*var(--k))}
+em.otro{font-style:normal;color:var(--red);font-weight:800}

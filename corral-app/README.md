@@ -82,3 +82,7 @@ App instalable (PWA) para registrar datos en corral sin internet. Los datos vive
 
 ## Versión 6.6.0
 - Programar movimientos (vacas y levante): por defecto no se incluyen los animales ya inventariados (por ejemplo, los que llegaron al lote en esta jornada). Un interruptor permite incluirlos.
+
+## Versión 6.7.0
+- El entore mueve las novillas al lote genérico ENTORE (antes VACÍAS SARDINA); se puede cambiar en el momento.
+- Lote que se trabaja: en Inventario, Palpar y Pesar se elige el lote; si se digita un animal de otro lote sale la alerta "NO ES DEL LOTE ...". También filtra el reloj de progreso y se conserva al cerrar la app.
